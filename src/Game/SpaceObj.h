@@ -768,6 +768,13 @@ typedef struct
     real32 scaleFactor;                         //only used for 'world rendering'
     bool32   worldRender;                         //TRUE for Angel moon, homeworld, and POO
 
+    bool32   hasRings;                          //TRUE to draw procedural planetary rings when mesh has 1 object
+    real32   ringInnerRadius;                   //inner ring radius relative to sphere radius
+    real32   ringOuterRadius;                   //outer ring radius relative to sphere radius
+    real32   ringTiltDeg;                       //axial tilt of ring plane (degrees around X-axis)
+    ubyte    ringColorR, ringColorG, ringColorB;//primary tint for procedural rings
+    ubyte    ringPad;
+
     real32 minimumZoomDistance;
     real32 renderlistFade, renderlistLimitSqr;
 } DerelictStaticInfo;
@@ -1546,6 +1553,7 @@ typedef struct
     sdword newDockIndexTransfer;
     real32 creationTime;
     DerelictType derelicttype;
+    real32 renderScale;             //per-instance visual scale multiplier (used by worldRender planets)
 } Derelict;
 
 typedef Derelict *DerelictPtr;

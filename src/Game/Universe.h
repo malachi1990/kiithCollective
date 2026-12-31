@@ -287,7 +287,12 @@ ShipRace GetValidRaceForShipType(ShipType shiptype);    // returns valid race fo
 ShipStaticInfo *GetShipStaticInfo(ShipType shiptype,ShipRace shiprace);
 ShipStaticInfo *GetShipStaticInfoValidate(ShipType shiptype,ShipRace shiprace); // same as above, but makes sure data loaded
 ShipStaticInfo *GetShipStaticInfoSafe(ShipType shiptype,ShipRace shiprace); // same as above, but always safe (returns NULL if fails)
+ShipStaticInfo *GetShipStaticInfoSlot(ShipType shiptype,ShipRace shiprace); // bounds-checked slot lookup even before IF_InfoLoaded
 void InitStatShipInfo(ShipStaticInfo *statinfo,ShipType type,ShipRace race);
+void InitStatAsteroidInfo(AsteroidStaticInfo *asteroidStatInfo,AsteroidType asteroidtype);
+void InitStatDustCloudInfo(DustCloudStaticInfo *dustcloudStatInfo, DustCloudType dustcloudtype);
+void InitStatGasCloudInfo(GasCloudStaticInfo *gascloudStatInfo, GasCloudType gascloudtype);
+void InitStatNebulaInfo(NebulaStaticInfo* nebulaStatInfo, NebulaType nebulatype);
 void CloseStatShipInfo(ShipStaticInfo *statinfo);
 void CloseStatAsteroidInfo(AsteroidStaticInfo *asteroidStatInfo);
 void CloseStatDerelictInfo(DerelictStaticInfo *derelictStatInfo);

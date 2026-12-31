@@ -51,6 +51,8 @@ void ioUpdateShipTotals(void);
 
 void ioEnable(void);
 bool32 ioDisable(void);
+void ioSetUserEnabled(bool32 enabled);
+void ioResetDisableCount(void);
 
 void ioStartup(void);
 void ioShutdown(void);

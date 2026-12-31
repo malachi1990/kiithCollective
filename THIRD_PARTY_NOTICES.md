@@ -26,3 +26,12 @@ effective license depends on build options and external libraries.
 Their dual MIT/public-domain notices are embedded in the source headers.
 
 - https://github.com/nothings/stb
+
+## Custom Planet Textures (`CustomAssets/Derelicts/`)
+
+TODO (before public release): Verify the original source and license for the
+planet and ring PNG textures in `CustomAssets/Derelicts/` (`Earth.png`,
+`Jupiter.png`, `Mars.png`, `Mercury.png`, `Neptune.png`, `Neptune_ring.png`,
+`Saturn.png`, `Saturn_ring.png`, `Uranus.png`, `Uranus_ring.png`, `Venus.png`).
+These files contain no embedded copyright or license metadata; add required
+author/source attribution and license links here before distributing builds.

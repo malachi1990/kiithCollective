@@ -1424,18 +1424,38 @@ char *getShipBuild(char *dest)
 ----------------------------------------------------------------------------*/
 void rmTechTexturePrepare(sdword index)
 {
+    lifheader *img;
+    bool32 isPaletted;
+    if (index < 0 || index >= RM_TOTALPICS || pictures[index].techImage == NULL)
+    {
+        return;
+    }
+    img = pictures[index].techImage;
+    isPaletted = (img->flags & TRF_Paletted) ? TRUE : FALSE;
     if (pictures[index].techTexture == TR_InvalidInternalHandle)
     {
-        pictures[index].techTexture = trPalettedTextureCreate(pictures[index].techImage->data, pictures[index].techImage->palette, pictures[index].techImage->width, pictures[index].techImage->height);
-        rmCurTexture = pictures[index].techTexture;
-        rmCurIndex = index;
+        if (isPaletted)
+        {
+            pictures[index].techTexture = trPalettedTextureCreate(img->data, img->palette, img->width, img->height);
+        }
+        else
+        {
+            pictures[index].techTexture = trRGBTextureCreate((color *)img->data, img->width, img->height, TRUE);
+        }
     }
     else
     {
-        trPalettedTextureMakeCurrent(pictures[index].techTexture, pictures[index].techImage->palette);
-        rmCurTexture = pictures[index].techTexture;
-        rmCurIndex = index;
+        if (isPaletted)
+        {
+            trPalettedTextureMakeCurrent(pictures[index].techTexture, img->palette);
+        }
+        else
+        {
+            trRGBTextureMakeCurrent(pictures[index].techTexture);
+        }
     }
+    rmCurTexture = pictures[index].techTexture;
+    rmCurIndex = index;
 }
 
 
@@ -1739,9 +1759,12 @@ void rmTechImageDraw(featom *atom, regionhandle region)
                 pictures[lru].techTexture = TR_InvalidInternalHandle;
             }
 
-            // Load the image into LRU cache
+            // Load the image into LRU cache (supports both paletted .lif and RGBA .png)
             pictures[lru].techImage = trLIFFileLoad(filename, NonVolatile);
-            dbgAssertOrIgnore(pictures[lru].techImage->flags & TRF_Paletted);
+            if (pictures[lru].techImage == NULL)
+            {
+                return;
+            }
 
             rmTechTexturePrepare(lru);
             rmCurTechTexture = techinfo;
@@ -1750,10 +1773,15 @@ void rmTechImageDraw(featom *atom, regionhandle region)
             pictures[lru].race = universe.curPlayerPtr->race;
             pictures[lru].timestamp = universe.totaltimeelapsed;
         }
+        else if (rmCurIndex >= 0 && rmCurIndex < RM_TOTALPICS &&
+                 pictures[rmCurIndex].techImage != NULL &&
+                 pictures[rmCurIndex].techTexture != TR_InvalidInternalHandle)
+        {
+            rmTechTexturePrepare(rmCurIndex);
+        }
         else
         {
-            trPalettedTextureMakeCurrent(pictures[rmCurIndex].techTexture,
-                                         pictures[rmCurIndex].techImage->palette);
+            return;
         }
 
         textureRect.x0 = region->rect.x0 + RM_TEXTURE_INSET;

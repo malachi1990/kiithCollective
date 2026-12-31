@@ -374,6 +374,7 @@ void trPalettedTextureMakeCurrent(udword handle, color *palette);
 void trRGBTextureMakeCurrent(udword handle);
 void trRGBTextureDelete(udword handle);
 lifheader *trLIFFileLoad(char *fileName, udword flags);
+lifheader *trImageBufferToLIF(const ubyte *fileBytes, sdword byteLen, udword memFlags);
 void trBufferColorRGB(color *dest, color *source, ubyte *teamEffect0, ubyte *teamEffect1, color teamColor0, color teamColor1, sdword size, udword flags, real32 effectScalar0, real32 effectScalar1);
 
 //misc utility functions

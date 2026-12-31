@@ -38,6 +38,9 @@
 #include "File.h"
 #include "font.h"
 #include "FontReg.h"
+#include "Campaign.h"
+#include "Faction.h"
+#include "ModManager.h"
 #include "GameChat.h"
 #include "GamePick.h"
 #include "glinc.h"
@@ -409,6 +412,11 @@ void opNoPalDraw(featom* atom, regionhandle region);
 void utyStartTutorial(char* name, featom* atom);
 void utyStartSinglePlayer(char* name, featom* atom);
 void utyStartSkirmish(char* name, featom* atom);
+void utyNextCampaign(char *name, featom *atom);
+void utyMapEditorStart(char *name, featom *atom);
+void utyFactionEditorStart(char *name, featom *atom);
+void utyDrawCampaignName(featom *atom, regionhandle region);
+void utyDrawCampaignDesc(featom *atom, regionhandle region);
 
 void opTroubleShoot(char* name, featom* atom);
 
@@ -444,6 +452,9 @@ fecallback utyCallbacks[] =
     {utyLoadMultiSinglePlayerGame,   "LoadMultiSinglePlayerGameFromMain"},    //load a saved game & start
     {utySelectMultiPlayerGame,  "SelectMultiPlayerGame"},  //select from saved games
     {utySinglePlayerGameStart,  "StartSinglePlayerGame"},
+    {utyNextCampaign,           "FE_NextCampaign"},
+    {utyMapEditorStart,         "FE_MapEditor"},
+    {utyFactionEditorStart,     "FE_FactionEditor"},
     {utyBackFromSinglePlayer,   "BackFromSinglePlayer"},
     {utyBackFromSinglePlayerOptions, "BackFromSinglePlayerOptions"},
     {utyNewGameStart,           "StartNewGame"},
@@ -616,6 +627,8 @@ fedrawcallback utyDrawCallbacks[] =
     {opNoPalDraw,               "NP_Draw"},
     {utyDrawDroppedPlayer,      "UTY_PlayerDropped"},
     {opCountdownBoxDraw,        "OP_DrawCountdownBox"},
+    {utyDrawCampaignName,       "FE_DrawCampaignName"},
+    {utyDrawCampaignDesc,       "FE_DrawCampaignDesc"},
     {NULL, NULL}
 };
 
@@ -1620,7 +1633,9 @@ void gameStart(char *loadfilename)
             }
             else
             {
-                useScenarioFile = spScenarios[spCurrentSelected].fileSpec;
+                useScenarioFile = (spScenarios != NULL && spCurrentSelected >= 0)
+                    ? spScenarios[spCurrentSelected].fileSpec
+                    : tpGameCreated.MapName;
 
                 //set race for player
                 universe.players[0].race = whichRaceSelected;
@@ -1629,7 +1644,11 @@ void gameStart(char *loadfilename)
                 dbgMessagef("player is race %u", whichRaceSelected);
 #endif
 
-                otherRace = (whichRaceSelected == R1) ? R2 : R1;
+                otherRace = factionCycleNextPlayable(whichRaceSelected, FALSE);
+                if (otherRace == whichRaceSelected)
+                {
+                    otherRace = (whichRaceSelected == R1) ? R2 : R1;
+                }
                 for (i = 1; i < numPlayers; i++)
                 {
                     universe.players[i].race = otherRace;
@@ -1639,9 +1658,21 @@ void gameStart(char *loadfilename)
                 {                                       //choose color appropriate to that race
                     teTeamColorsSet(1, teRace1Default.base, teRace1Default.detail);
                 }
-                else
+                else if (universe.players[1].race == R2)
                 {
                     teTeamColorsSet(1, teRace2Default.base, teRace2Default.detail);
+                }
+                else
+                {
+                    const FactionDef *ofd = factionGetById(universe.players[1].race);
+                    if (ofd != NULL)
+                    {
+                        teTeamColorsSet(1, ofd->default_base_color, ofd->default_stripe_color);
+                    }
+                    else
+                    {
+                        teTeamColorsSet(1, teRace2Default.base, teRace2Default.detail);
+                    }
                 }
 
                 if (!noDefaultComputerPlayer)
@@ -1989,6 +2020,15 @@ abortloading:
 void gameEnd(void)
 {
     sdword index;
+
+    //close sensors manager cleanly while its UI region is still valid
+    if (smSensorsActive)
+    {
+        smSensorsCloseForGood();
+    }
+
+    //abort any active NIS before tearing down universe objects and static info
+    nisReset();
 
     //reset the colors schemes to prevent re-entrant bugs
     teReset();
@@ -2743,6 +2783,98 @@ void utyStartSkirmish(char* name, featom* atom)
     utyNewGameStart(name, atom);
 }
 
+void utyNextCampaign(char *name, featom *atom)
+{
+    (void)name;
+    (void)atom;
+    campaignCycleNextActive();
+    feRenderEverything = TRUE;
+}
+
+void utyMapEditorStart(char *name, featom *atom)
+{
+    (void)name;
+    if (FEFIRSTCALL(atom))
+    {
+        return;
+    }
+    feAllScreensDelete();
+    if (!gameIsRunning)
+    {
+        singlePlayerGame = TRUE;
+        tutorial = TUTORIAL_SINGLEPLAYER;
+        numPlayers = 2;
+        curPlayer = 0;
+        strcpy(playerNames[0], "Player");
+        campaignStartNew();
+        if (campaignIsClassicActive())
+        {
+            spResetMissionSequenceToBeginning();
+        }
+        else
+        {
+            const CampaignDef *activeCamp = campaignGetActive();
+            const CampaignMissionDef *cm = campaignGetCurrentMission();
+            singlePlayerGameInfo.currentMission = (cm != NULL) ? cm->legacy_enum : MISSION_ENUM_NOT_INITIALISED;
+            if (activeCamp != NULL && activeCamp->starting_rus > 0)
+            {
+                SINGLEPLAYER_STARTINGRUS = activeCamp->starting_rus;
+            }
+        }
+        singlePlayerInit();
+        horseRaceInit();
+        gameStart(NULL);
+        horseRaceShutdown();
+        feAllScreensDelete();
+    }
+    editorUiStartup(TRUE);
+}
+
+void utyFactionEditorStart(char *name, featom *atom)
+{
+    (void)name;
+    if (FEFIRSTCALL(atom))
+    {
+        return;
+    }
+    feAllScreensDelete();
+    editorUiOpenShipEditor();
+}
+
+void utyDrawCampaignName(featom *atom, regionhandle region)
+{
+    const CampaignDef *camp = campaignGetActive();
+    const char *label = (camp != NULL && camp->name[0] != '\0') ? camp->name : "Homeworld";
+    fonthandle oldfont = fontMakeCurrent(selGroupFont2);
+    rectangle r = region->rect;
+    sdword ty;
+
+    (void)atom;
+    primModeSet2();
+    primRectSolid2(&r, colRGB(0, 20, 48));
+    primRectOutline2(&r, 1, colRGB(0, 70, 130));
+    ty = r.y0 + (r.y1 - r.y0 - fontHeight(NULL)) / 2;
+    fontPrintf(r.x0 + 6, ty, colRGB(255, 210, 60), "%s", label);
+    fontMakeCurrent(oldfont);
+}
+
+void utyDrawCampaignDesc(featom *atom, regionhandle region)
+{
+    const CampaignDef *camp = campaignGetActive();
+    fonthandle oldfont = fontMakeCurrent(selGroupFont2);
+    rectangle r = region->rect;
+
+    (void)atom;
+    primModeSet2();
+    primRectSolid2(&r, colBlack);
+    if (camp != NULL)
+    {
+        fontPrintf(r.x0 + 2, r.y0 + 2, colRGB(160, 205, 240),
+                   "%d missions - %s", (int)camp->num_missions, camp->description);
+    }
+    fontMakeCurrent(oldfont);
+}
+
 /*-----------------------------------------------------------------------------
     Name        : utySinglePlayerGameStart
     Description : Starts a new single player game
@@ -2783,7 +2915,21 @@ void utySinglePlayerGameStart(char *name, featom *atom)
     curPlayer = 0;      // player 0 is human
     strcpy(playerNames[0],"Player");
 
-    spResetMissionSequenceToBeginning();
+    campaignStartNew();
+    if (campaignIsClassicActive())
+    {
+        spResetMissionSequenceToBeginning();
+    }
+    else
+    {
+        const CampaignDef *activeCamp = campaignGetActive();
+        const CampaignMissionDef *cm = campaignGetCurrentMission();
+        singlePlayerGameInfo.currentMission = (cm != NULL) ? cm->legacy_enum : MISSION_ENUM_NOT_INITIALISED;
+        if (activeCamp != NULL && activeCamp->starting_rus > 0)
+        {
+            SINGLEPLAYER_STARTINGRUS = activeCamp->starting_rus;
+        }
+    }
     singlePlayerInit();
 
     horseRaceInit();
@@ -3433,13 +3579,30 @@ void PrepareVersionStringStuff()
     Outputs     :
     Return      : pointer to newly allocated memory
 ----------------------------------------------------------------------------*/
+#ifndef _WIN32
+typedef struct
+{
+    void *ptr;
+    size_t size;
+} UtyGrowthHeapEntry;
+static UtyGrowthHeapEntry utyGrowthHeaps[MGH_NumberGrowthHeaps];
+static sdword utyGrowthHeapCount = 0;
+#endif
+
 void *utyGrowthHeapAlloc(sdword size)
 {
     dbgAssertOrIgnore(size > 0);
 #ifdef _WIN32
     return((void *)VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE));
 #else
-    return mmap(0, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    void *ptr = mmap(0, (size_t)size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (ptr != MAP_FAILED && utyGrowthHeapCount < MGH_NumberGrowthHeaps)
+    {
+        utyGrowthHeaps[utyGrowthHeapCount].ptr = ptr;
+        utyGrowthHeaps[utyGrowthHeapCount].size = (size_t)size;
+        utyGrowthHeapCount++;
+    }
+    return ptr;
 #endif
 }
 
@@ -3457,9 +3620,24 @@ void utyGrowthHeapFree(void *heap)
     result = VirtualFree(heap, 0, MEM_RELEASE);
     dbgAssertOrIgnore(result);
 #else
+    sdword i;
+    size_t size = 0;
     int result;
-    result = munmap(heap, 0);
-    dbgAssertOrIgnore(result != -1);
+    for (i = 0; i < utyGrowthHeapCount; i++)
+    {
+        if (utyGrowthHeaps[i].ptr == heap)
+        {
+            size = utyGrowthHeaps[i].size;
+            utyGrowthHeaps[i] = utyGrowthHeaps[utyGrowthHeapCount - 1];
+            utyGrowthHeapCount--;
+            break;
+        }
+    }
+    if (heap != NULL && heap != MAP_FAILED && size > 0)
+    {
+        result = munmap(heap, size);
+        dbgAssertOrIgnore(result != -1);
+    }
 #endif
 }
 
@@ -3737,25 +3915,32 @@ char* utyGameSystemsPreInit(void)
     //start up the memory manager
     if (MemoryHeapSize == MEM_HeapSizeDefault)
     {                                                       //if the user has not specified a heap size
-        sdword newSize = 0;
+        double scaledBytes = 0.0;
 #ifdef _WIN32
         MEMORYSTATUS memStat;
         GlobalMemoryStatus(&memStat);
-        newSize = (sdword)((real32)memStat.dwTotalPhys * MEM_HeapDefaultScalar);
+        scaledBytes = (double)memStat.dwTotalPhys * (double)MEM_HeapDefaultScalar;
 #elif defined(_MACOSX)
 		int phys_pages = 32768;
 		int page_size = getpagesize();
-		newSize = (sdword)((real32)phys_pages * (real32)page_size
-            * MEM_HeapDefaultScalar);
+		scaledBytes = (double)phys_pages * (double)page_size
+            * (double)MEM_HeapDefaultScalar;
 #else
         long phys_pages = sysconf(_SC_PHYS_PAGES);
         long page_size = sysconf (_SC_PAGE_SIZE);
-        newSize = (sdword)((real32)phys_pages * (real32)page_size
-            * MEM_HeapDefaultScalar);
-#endif
-        if (newSize > MEM_HeapSizeDefault)
+        if (phys_pages > 0 && page_size > 0)
         {
-            MemoryHeapSize = min(newSize, MEM_HeapDefaultMax);
+            scaledBytes = (double)phys_pages * (double)page_size
+                * (double)MEM_HeapDefaultScalar;
+        }
+#endif
+        if (scaledBytes > (double)MEM_HeapSizeDefault)
+        {
+            if (scaledBytes > (double)MEM_HeapDefaultMax)
+            {
+                scaledBytes = (double)MEM_HeapDefaultMax;
+            }
+            MemoryHeapSize = (sdword)scaledBytes;
         }
     }
     
@@ -3781,6 +3966,25 @@ char* utyGameSystemsPreInit(void)
 
     bigOpenAllBigFiles();
 
+    vfsInit();
+    factionSystemInit();
+    if (fileHomeworldDataPath[0] != '\0')
+    {
+        char modsDir[PATH_MAX];
+        snprintf(modsDir, sizeof(modsDir), "%sMods", fileHomeworldDataPath);
+        modDiscoverInDirectory(modsDir);
+    }
+    if (fileUserSettingsPath[0] != '\0')
+    {
+        char userModsDir[PATH_MAX];
+        snprintf(userModsDir, sizeof(userModsDir), "%sMods", fileUserSettingsPath);
+        modDiscoverInDirectory(userModsDir);
+    }
+    modDiscoverInDirectory("Mods");
+    factionDiscoverFromActiveMods();
+    campaignSystemInit();
+    campaignDiscoverFromActiveMods();
+
 #if 0       // ShortCircuitWON done in titaninterface.cpp now
     if (ShortCircuitWON)
     {
@@ -3800,6 +4004,7 @@ char* utyGameSystemsPreInit(void)
         {
             bigCRC((udword *)HomeworldCRC, sizeof(HomeworldCRC));
         }
+        HomeworldCRC[3] = factionRegistryManifestHash();
 //  }
 
     PrepareVersionStringStuff();
@@ -3859,7 +4064,7 @@ char *utyGameSystemsInit(void)
         ,
         "Update.big TOC",       HomeworldCRC[1],
         "Homeworld.big TOC",    HomeworldCRC[2],
-        "(not used)",           HomeworldCRC[3]  // never been used
+        "Mod/Faction Manifest", HomeworldCRC[3]
     );
     
     // startup any SDL systems we want that haven't already been kicked off
@@ -4280,7 +4485,7 @@ char* utyGameSystemsPreShutdown(void)
         bool32 result = VirtualFree(utyMemoryHeap, 0, MEM_RELEASE);
         dbgAssertOrIgnore(result);
 #else
-        dbgAssertAlwaysDo(munmap(utyMemoryHeap, 0) != -1);
+        dbgAssertAlwaysDo(munmap(utyMemoryHeap, MemoryHeapSize + sizeof(memcookie) * 4) != -1);
 #endif
         utyClear(SSA_MemoryHeap);
     }
@@ -4629,7 +4834,7 @@ char *utyGameSystemsShutdown(void)
         dbgAssertOrIgnore(result);
 #else
         int result;
-        result = munmap(utyMemoryHeap, 0);
+        result = munmap(utyMemoryHeap, MemoryHeapSize + sizeof(memcookie) * 4);
         dbgAssertOrIgnore(result != -1);
 #endif
         utyClear(SSA_MemoryHeap);
@@ -4866,6 +5071,9 @@ bool32 utyChangeResolution(sdword width, sdword height, sdword depth) {
 #ifdef __EMSCRIPTEN__
     rndAspectRatio = (GLfloat)width/(GLfloat)height;
     glViewport(0, 0, width, height);
+#else
+    rndAspectRatio = (GLfloat)width/(GLfloat)height;
+    rndNotifyWindowResized();
 #endif
 
     ghMainRegion->rect.x1 = width;

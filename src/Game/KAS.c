@@ -21,6 +21,7 @@
 #include "main.h"
 #include "mainrgn.h"
 #include "Memory.h"
+#include "MissionScript.h"
 #include "Objectives.h"
 #include "prim3d.h"
 #include "render.h"
@@ -107,12 +108,23 @@ real32 subMessageReturnedFalseTime = 0;
 // made NULL etc.
 void kasClose(void)
 {
+    CurrentMissionScope = MISSION_ENUM_NOT_INITIALISED;
+    CurrentMissionScopeName[0] = '\0';
+    CurrentMissionName[0] = '\0';
+    CurrentMissionWatchFunction = NULL;
+    CurrentTeamP = NULL;
     kasUnpausedTeam = NULL;
     subMessageReturnedFalseTime = 0.0f;
 }
 
 void kasInit(void)
 {
+    CurrentMissionScope = MISSION_ENUM_NOT_INITIALISED;
+    CurrentMissionScopeName[0] = '\0';
+    CurrentMissionName[0] = '\0';
+    CurrentMissionWatchFunction = NULL;
+    CurrentTeamP = NULL;
+    kasUnpausedTeam = NULL;
     subMessageReturnedFalseTime = 0.0f;
 }
 
@@ -192,6 +204,11 @@ void kasFSMCreate(char *fsmName, KASInitFunction initFunction, KASWatchFunction 
 void kasExecute(void)
 {
     sdword i;
+
+    if (missionScriptIsActiveRunning())
+    {
+        missionScriptTickActive(universe.phystimeelapsed);
+    }
 
     // no current mission?
     if (!CurrentMissionName[0] || !CurrentMissionWatchFunction)

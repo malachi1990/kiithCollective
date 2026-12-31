@@ -18,12 +18,15 @@
 #include "AutoLOD.h"
 //#include "bink.h"
 #include "BTG.h"
+#include "Campaign.h"
 #include "CameraCommand.h"
 #include "Clipper.h"
 #include "Clouds.h"
 #include "Collision.h"
 #include "CommandNetwork.h"
 #include "Debug.h"
+#include "Editor.h"
+#include "editorui.h"
 #include "DefenseFighter.h"
 #include "Demo.h"
 #include "Dock.h"
@@ -37,8 +40,10 @@
 #include "Key.h"
 #include "LagPrint.h"
 #include "LaunchMgr.h"
+#include "LevelLoad.h"
 #include "Light.h"
 #include "main.h"
+#include "stb_image.h"
 #include "mainrgn.h"
 #include "Memory.h"
 #include "Mesh.h"
@@ -142,6 +147,8 @@ static sdword rndHint = 0;
 #endif
 
 SDL_Window *sdlwindow=NULL;
+static bool32 rndSwapIntervalActive = FALSE;
+static Uint64 rndLastFrameTickMs = 0;
 SDL_GLContext glcontext;
 #ifdef HW_ENABLE_GLES
 static EGLDisplay *egl_display = EGL_NO_DISPLAY;
@@ -916,11 +923,23 @@ bool32 setupPixelFormat()
     flags |= SDL_WINDOW_RESIZABLE;
 #endif
 
+    int windowPosX = SDL_WINDOWPOS_UNDEFINED;
+    int windowPosY = SDL_WINDOWPOS_UNDEFINED;
+    if (mainDisplayIndex >= 0)
+    {
+        int numDisplays = SDL_GetNumVideoDisplays();
+        if (mainDisplayIndex < numDisplays)
+        {
+            windowPosX = SDL_WINDOWPOS_CENTERED_DISPLAY(mainDisplayIndex);
+            windowPosY = SDL_WINDOWPOS_CENTERED_DISPLAY(mainDisplayIndex);
+        }
+    }
+
 #ifdef HW_ENABLE_GLES
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    if (!(sdlwindow=SDL_CreateWindow("HomeworldSDL", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+    if (!(sdlwindow=SDL_CreateWindow("HomeworldSDL", windowPosX, windowPosY,
         MAIN_WindowWidth, MAIN_WindowHeight, flags)))
         return FALSE;
 
@@ -980,7 +999,7 @@ bool32 setupPixelFormat()
 	    SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, MSAA );
 	}
 
-	while (!(sdlwindow=SDL_CreateWindow("HomeworldSDL", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+	while (!(sdlwindow=SDL_CreateWindow("HomeworldSDL", windowPosX, windowPosY,
 		MAIN_WindowWidth, MAIN_WindowHeight, flags)))
 	{
         if (MSAA < 2)
@@ -988,7 +1007,7 @@ bool32 setupPixelFormat()
             SDL_GL_SetAttribute( SDL_GL_MULTISAMPLEBUFFERS, 0 );
             SDL_GL_SetAttribute( SDL_GL_MULTISAMPLESAMPLES, 0 );
 
-            if (!(sdlwindow=SDL_CreateWindow("HomeworldSDL", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+            if (!(sdlwindow=SDL_CreateWindow("HomeworldSDL", windowPosX, windowPosY,
                 MAIN_WindowWidth, MAIN_WindowHeight, flags)))
             {
             fprintf (stderr, "Couldn't set video mode: %s\n", SDL_GetError ());
@@ -1009,14 +1028,22 @@ bool32 setupPixelFormat()
         return FALSE;
 #endif
 
-    SDL_GL_SetSwapInterval(1);
-
     SDL_GL_MakeCurrent(sdlwindow, glcontext);
+
+    if (SDL_GL_SetSwapInterval(1) == 0 || SDL_GL_SetSwapInterval(-1) == 0)
+    {
+        rndSwapIntervalActive = (SDL_GL_GetSwapInterval() != 0) ? TRUE : FALSE;
+    }
+    else
+    {
+        rndSwapIntervalActive = FALSE;
+    }
 
 	SDL_ShowCursor(SDL_DISABLE);
 
     // query actual resolution we render into (e.g. in fullscreen desktop mode it may be different from requested)
     SDL_GL_GetDrawableSize(sdlwindow, &MAIN_WindowWidthActual, &MAIN_WindowHeightActual);
+    glViewport(0, 0, MAIN_WindowWidthActual, MAIN_WindowHeightActual);
     printf("UI resolution: %dx%d\n", MAIN_WindowWidth, MAIN_WindowHeight);
     printf("Render resolution: %dx%d\n", MAIN_WindowWidthActual, MAIN_WindowHeightActual);
 
@@ -1729,6 +1756,253 @@ void rndUnFade()
 }
 
 /*-----------------------------------------------------------------------------
+    Name        : rndRenderPlanetRings
+    Description : Draw a procedural translucent banded ring annulus around a
+                  worldRender planet sphere when no authored ring sub-object
+                  is present in the mesh.
+----------------------------------------------------------------------------*/
+typedef struct
+{
+    char key[128];
+    GLuint tex;
+    bool32 tried;
+    bool32 valid;
+} PlanetPngTexEntry;
+
+static PlanetPngTexEntry rndPlanetPngCache[64];
+static sdword rndPlanetPngCacheCount = 0;
+
+static GLuint rndGetPlanetPngTexture(const char *derelictName, const char *suffix, bool32 repeatS)
+{
+    char key[128];
+    sdword i;
+    char candidates[6][512];
+    sdword nCand = 0;
+
+    if (derelictName == NULL || derelictName[0] == '\0')
+    {
+        return 0;
+    }
+    snprintf(key, sizeof(key), "%s%s", derelictName, suffix ? suffix : "");
+    for (i = 0; i < rndPlanetPngCacheCount; i++)
+    {
+        if (strcmp(rndPlanetPngCache[i].key, key) == 0)
+        {
+            return rndPlanetPngCache[i].valid ? rndPlanetPngCache[i].tex : 0;
+        }
+    }
+    if (rndPlanetPngCacheCount >= (sdword)(sizeof(rndPlanetPngCache) / sizeof(rndPlanetPngCache[0])))
+    {
+        return 0;
+    }
+
+    {
+        char rel[160];
+        char lower[128];
+        char lowerRel[160];
+        size_t k;
+        snprintf(rel, sizeof(rel), "Derelicts/%s%s.png", derelictName, suffix ? suffix : "");
+        snprintf(lower, sizeof(lower), "%s", key);
+        for (k = 0; lower[k] != '\0'; k++)
+        {
+            if (lower[k] >= 'A' && lower[k] <= 'Z') lower[k] = (char)(lower[k] + ('a' - 'A'));
+        }
+        snprintf(lowerRel, sizeof(lowerRel), "Derelicts/%s.png", lower);
+
+        snprintf(candidates[nCand++], sizeof(candidates[0]), "%s", filePathPrepend(rel, FF_HomeworldDataPath));
+        snprintf(candidates[nCand++], sizeof(candidates[0]), "%s", filePathPrepend(lowerRel, FF_HomeworldDataPath));
+        snprintf(candidates[nCand++], sizeof(candidates[0]), "GameData/%s", rel);
+        snprintf(candidates[nCand++], sizeof(candidates[0]), "GameData/%s", lowerRel);
+        snprintf(candidates[nCand++], sizeof(candidates[0]), "../GameData/%s", rel);
+        snprintf(candidates[nCand++], sizeof(candidates[0]), "%s", rel);
+    }
+
+    {
+        PlanetPngTexEntry *slot = &rndPlanetPngCache[rndPlanetPngCacheCount++];
+        memset(slot, 0, sizeof(*slot));
+        snprintf(slot->key, sizeof(slot->key), "%s", key);
+        slot->tried = TRUE;
+        for (i = 0; i < nCand; i++)
+        {
+            int w = 0, h = 0, comp = 0;
+            unsigned char *pixels = stbi_load(candidates[i], &w, &h, &comp, 4);
+            if (pixels != NULL && w > 0 && h > 0)
+            {
+                GLuint tex = 0;
+                glGenTextures(1, &tex);
+                glBindTexture(GL_TEXTURE_2D, tex);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeatS ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+                stbi_image_free(pixels);
+                slot->tex = tex;
+                slot->valid = TRUE;
+                dbgMessagef("Loaded planet texture: %s (%dx%d)", candidates[i], w, h);
+                return tex;
+            }
+            if (pixels != NULL)
+            {
+                stbi_image_free(pixels);
+            }
+        }
+    }
+    return 0;
+}
+
+static void rndRenderTexturedPlanetSphere(real32 radius, GLuint tex)
+{
+    static const sdword kSlices = 48;
+    static const sdword kStacks = 32;
+    sdword st, sl;
+    GLboolean wasTex2D = glIsEnabled(GL_TEXTURE_2D);
+
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+    for (st = 0; st < kStacks; st++)
+    {
+        real32 v0 = (real32)st / (real32)kStacks;
+        real32 v1 = (real32)(st + 1) / (real32)kStacks;
+        real32 phi0 = (real32)((v0 - 0.5f) * PI);
+        real32 phi1 = (real32)((v1 - 0.5f) * PI);
+        real32 cp0 = (real32)cos((double)phi0), sp0 = (real32)sin((double)phi0);
+        real32 cp1 = (real32)cos((double)phi1), sp1 = (real32)sin((double)phi1);
+
+        glBegin(GL_QUAD_STRIP);
+        for (sl = 0; sl <= kSlices; sl++)
+        {
+            real32 u = (real32)sl / (real32)kSlices;
+            real32 theta = (real32)(u * TWOPI);
+            real32 ct = (real32)cos((double)theta), stt = (real32)sin((double)theta);
+
+            real32 nx0 = cp0 * ct, ny0 = cp0 * stt, nz0 = sp0;
+            real32 nx1 = cp1 * ct, ny1 = cp1 * stt, nz1 = sp1;
+
+            glNormal3f(nx0, ny0, nz0);
+            glTexCoord2f(u, 1.0f - v0);
+            glVertex3f(radius * nx0, radius * ny0, radius * nz0);
+
+            glNormal3f(nx1, ny1, nz1);
+            glTexCoord2f(u, 1.0f - v1);
+            glVertex3f(radius * nx1, radius * ny1, radius * nz1);
+        }
+        glEnd();
+    }
+
+    if (!wasTex2D) glDisable(GL_TEXTURE_2D);
+}
+
+static real32 rndComputeMeshObjectRadius(const polygonobject *obj)
+{
+    sdword i;
+    real32 maxR2 = 0.0f;
+    if (obj == NULL || obj->pVertexList == NULL || obj->nVertices <= 0)
+    {
+        return 1.0f;
+    }
+    for (i = 0; i < obj->nVertices; i++)
+    {
+        real32 x = obj->pVertexList[i].x;
+        real32 y = obj->pVertexList[i].y;
+        real32 z = obj->pVertexList[i].z;
+        real32 r2 = x * x + y * y + z * z;
+        if (r2 > maxR2)
+        {
+            maxR2 = r2;
+        }
+    }
+    return (maxR2 > 1e-4f) ? (real32)sqrt((double)maxR2) : 1.0f;
+}
+
+static void rndRenderPlanetRings(const DerelictStaticInfo *dinfo, const meshdata *worldMesh)
+{
+    static const sdword kSegments = 96;
+    static const real32 kBandStops[] = { 0.00f, 0.14f, 0.24f, 0.42f, 0.56f, 0.64f, 0.72f, 0.88f, 1.00f };
+    static const real32 kSaturnAlpha[] = { 0.05f, 0.38f, 0.62f, 0.82f, 0.76f, 0.08f, 0.56f, 0.42f, 0.04f };
+    static const real32 kNeptuneAlpha[] = { 0.00f, 0.16f, 0.24f, 0.10f, 0.34f, 0.22f, 0.12f, 0.26f, 0.00f };
+    static const real32 kSaturnShade[] = { 0.72f, 0.88f, 1.00f, 1.08f, 0.96f, 0.45f, 0.92f, 0.84f, 0.65f };
+    static const real32 kNeptuneShade[] = { 0.80f, 0.95f, 1.05f, 0.78f, 1.15f, 0.92f, 0.85f, 1.02f, 0.75f };
+    const real32 *alphaStops = (dinfo->derelicttype == Neptune) ? kNeptuneAlpha : kSaturnAlpha;
+    const real32 *shadeStops = (dinfo->derelicttype == Neptune) ? kNeptuneShade : kSaturnShade;
+    real32 sphereR, innerR, outerR;
+    real32 baseR, baseG, baseB;
+    sdword b, s;
+    GLboolean wasLighting, wasTex2D, wasCull, wasBlend;
+
+    if (dinfo == NULL || worldMesh == NULL)
+    {
+        return;
+    }
+
+    sphereR = rndComputeMeshObjectRadius(&worldMesh->object[0]);
+    innerR = sphereR * ((dinfo->ringInnerRadius > 0.0f) ? dinfo->ringInnerRadius : 1.35f);
+    outerR = sphereR * ((dinfo->ringOuterRadius > dinfo->ringInnerRadius) ? dinfo->ringOuterRadius : 2.35f);
+    baseR = (real32)dinfo->ringColorR / 255.0f;
+    baseG = (real32)dinfo->ringColorG / 255.0f;
+    baseB = (real32)dinfo->ringColorB / 255.0f;
+
+    wasLighting = glIsEnabled(GL_LIGHTING);
+    wasTex2D = glIsEnabled(GL_TEXTURE_2D);
+    wasCull = glIsEnabled(GL_CULL_FACE);
+    wasBlend = glIsEnabled(GL_BLEND);
+
+    glPushMatrix();
+    glRotatef(dinfo->ringTiltDeg, 1.0f, 0.0f, 0.0f);
+
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+
+    for (b = 0; b < (sdword)(sizeof(kBandStops) / sizeof(kBandStops[0])) - 1; b++)
+    {
+        real32 r0 = innerR + (outerR - innerR) * kBandStops[b];
+        real32 r1 = innerR + (outerR - innerR) * kBandStops[b + 1];
+        real32 a0 = alphaStops[b];
+        real32 a1 = alphaStops[b + 1];
+        real32 sh0 = shadeStops[b];
+        real32 sh1 = shadeStops[b + 1];
+
+        glBegin(GL_QUAD_STRIP);
+        for (s = 0; s <= kSegments; s++)
+        {
+            real32 ang = (real32)((TWOPI * (double)s) / (double)kSegments);
+            real32 ca = (real32)cos((double)ang);
+            real32 sa = (real32)sin((double)ang);
+            real32 cr0 = baseR * sh0, cg0 = baseG * sh0, cb0 = baseB * sh0;
+            real32 cr1 = baseR * sh1, cg1 = baseG * sh1, cb1 = baseB * sh1;
+            if (cr0 > 1.0f) cr0 = 1.0f;
+            if (cg0 > 1.0f) cg0 = 1.0f;
+            if (cb0 > 1.0f) cb0 = 1.0f;
+            if (cr1 > 1.0f) cr1 = 1.0f;
+            if (cg1 > 1.0f) cg1 = 1.0f;
+            if (cb1 > 1.0f) cb1 = 1.0f;
+
+            glColor4f(cr0, cg0, cb0, a0);
+            glVertex3f(r0 * ca, r0 * sa, 0.0f);
+            glColor4f(cr1, cg1, cb1, a1);
+            glVertex3f(r1 * ca, r1 * sa, 0.0f);
+        }
+        glEnd();
+    }
+
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+    glDepthMask(GL_TRUE);
+    if (!wasBlend) glDisable(GL_BLEND);
+    if (wasCull) glEnable(GL_CULL_FACE);
+    if (wasTex2D) glEnable(GL_TEXTURE_2D);
+    if (wasLighting) glEnable(GL_LIGHTING);
+
+    glPopMatrix();
+}
+
+/*-----------------------------------------------------------------------------
     Name        : rndRenderAHomeworld
     Description : Special 'world-render' code for drawing planets
     Inputs      : camera - what camera we're rendering from
@@ -1746,8 +2020,12 @@ void rndRenderAHomeworld(void* voidCamera, void *voidWorld)
     meshdata *worldMesh;
     hmatrix coordMatrixForGL;
     sdword colorScheme = world->colorScheme;
+    sdword objIdx;
 
-    planetScale = world->staticinfo->scaleFactor;
+    {
+        real32 instanceScale = (world->renderScale > 0.0f) ? world->renderScale : 1.0f;
+        planetScale = world->staticinfo->scaleFactor * instanceScale;
+    }
     position = &world->obj.posinfo.position;
     worldMesh = (meshdata *)world->staticinfo->common.LOD->level[0].pData;
     glMatrixMode(GL_PROJECTION);
@@ -1762,9 +2040,87 @@ void rndRenderAHomeworld(void* voidCamera, void *voidWorld)
     glScalef(planetScale, planetScale, planetScale);
 
     rndNormalizeEnable(TRUE);
-    glDisable(GL_DEPTH_TEST);
-    meshObjectRender(&worldMesh->object[0], worldMesh->localMaterial, colorScheme);
-    glEnable(GL_DEPTH_TEST);
+    {
+        const char *dName = DerelictTypeToStr(world->derelicttype);
+        GLuint planetPngTex = rndGetPlanetPngTexture(dName, "", TRUE);
+        GLuint ringPngTex = rndGetPlanetPngTexture(dName, "_ring", FALSE);
+        real32 sphereR = rndComputeMeshObjectRadius(&worldMesh->object[0]);
+
+        if (planetPngTex != 0)
+        {
+            /* Direct PNG equirectangular sphere override (e.g. GameData/Derelicts/Saturn.png) */
+            rndRenderTexturedPlanetSphere(sphereR, planetPngTex);
+        }
+        else
+        {
+            /* Render opaque planet sphere (object[0]) first. */
+            meshObjectRender(&worldMesh->object[0], worldMesh->localMaterial, colorScheme);
+        }
+
+        if (worldMesh->nPolygonObjects > 1 && planetPngTex == 0)
+        {
+            /* Option A: authored multi-object ringed planet (.peo/.geo with ring sub-objects). */
+            GLboolean wasCull = glIsEnabled(GL_CULL_FACE);
+            GLboolean wasBlend = glIsEnabled(GL_BLEND);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            for (objIdx = 1; objIdx < worldMesh->nPolygonObjects; objIdx++)
+            {
+                meshObjectRender(&worldMesh->object[objIdx], worldMesh->localMaterial, colorScheme);
+            }
+            glDepthMask(GL_TRUE);
+            if (!wasBlend) glDisable(GL_BLEND);
+            if (wasCull) glEnable(GL_CULL_FACE);
+        }
+        else if (ringPngTex != 0)
+        {
+            /* Textured ring annulus from GameData/Derelicts/<Name>_ring.png (U = radial inner->outer) */
+            real32 innerR = sphereR * ((world->staticinfo->ringInnerRadius > 0.0f) ? world->staticinfo->ringInnerRadius : 1.35f);
+            real32 outerR = sphereR * ((world->staticinfo->ringOuterRadius > world->staticinfo->ringInnerRadius) ? world->staticinfo->ringOuterRadius : 2.35f);
+            GLboolean wasLighting = glIsEnabled(GL_LIGHTING);
+            GLboolean wasTex2D = glIsEnabled(GL_TEXTURE_2D);
+            GLboolean wasCull = glIsEnabled(GL_CULL_FACE);
+            GLboolean wasBlend = glIsEnabled(GL_BLEND);
+            sdword s;
+
+            glPushMatrix();
+            glRotatef(world->staticinfo->ringTiltDeg, 1.0f, 0.0f, 0.0f);
+            glDisable(GL_LIGHTING);
+            glEnable(GL_TEXTURE_2D);
+            glBindTexture(GL_TEXTURE_2D, ringPngTex);
+            glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            glBegin(GL_QUAD_STRIP);
+            for (s = 0; s <= 96; s++)
+            {
+                real32 ang = (real32)((TWOPI * (double)s) / 96.0);
+                real32 ca = (real32)cos((double)ang);
+                real32 sa = (real32)sin((double)ang);
+                glTexCoord2f(0.0f, 0.5f);
+                glVertex3f(innerR * ca, innerR * sa, 0.0f);
+                glTexCoord2f(1.0f, 0.5f);
+                glVertex3f(outerR * ca, outerR * sa, 0.0f);
+            }
+            glEnd();
+            glDepthMask(GL_TRUE);
+            if (!wasBlend) glDisable(GL_BLEND);
+            if (wasCull) glEnable(GL_CULL_FACE);
+            if (!wasTex2D) glDisable(GL_TEXTURE_2D);
+            if (wasLighting) glEnable(GL_LIGHTING);
+            glPopMatrix();
+        }
+        else if (world->staticinfo->hasRings)
+        {
+            /* Option B: procedural translucent banded rings around single-object sphere mesh. */
+            rndRenderPlanetRings(world->staticinfo, worldMesh);
+        }
+    }
     rndNormalizeEnable(FALSE);
 
     glPopMatrix();
@@ -1775,6 +2131,63 @@ void rndRenderAHomeworld(void* voidCamera, void *voidWorld)
 }
 #undef world
 #undef camera
+
+void rndRenderAWorldEffect(Camera *camera, Effect *effect);
+
+void rndRenderAllWorlds(void *voidCamera, bool32 renderWorldEffects)
+{
+    Camera *camera = (Camera *)voidCamera;
+    Node *node;
+    sdword i;
+    bool32 drewAnyPlanet = FALSE;
+
+    if (camera == NULL)
+    {
+        return;
+    }
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    for (node = universe.DerelictList.head; node != NULL; node = node->next)
+    {
+        Derelict *derelict = (Derelict *)listGetStructOfNode(node);
+        if (derelict != NULL &&
+            !bitTest(derelict->header.flags, SOF_Dead) &&
+            derelict->staticinfo != NULL &&
+            derelict->staticinfo->worldRender &&
+            derelict->staticinfo->common.LOD != NULL &&
+            derelict->staticinfo->common.LOD->level[0].pData != NULL)
+        {
+            rndRenderAHomeworld(camera, derelict);
+            drewAnyPlanet = TRUE;
+        }
+    }
+
+    if (drewAnyPlanet)
+    {
+        glClear(GL_DEPTH_BUFFER_BIT);
+    }
+
+    if (renderWorldEffects)
+    {
+        for (i = 0; i < UNIV_NUMBER_WORLDS; i++)
+        {
+            if (universe.world[i] != NULL)
+            {
+                if (universe.world[i]->header.objtype == OBJ_EffectType)
+                {
+                    rndRenderAWorldEffect(camera, (Effect *)universe.world[i]);
+                }
+            }
+            else
+            {
+                break;
+            }
+        }
+    }
+}
 
 /*-----------------------------------------------------------------------------
     Name        : rndRenderAWorldEffect
@@ -2538,11 +2951,9 @@ void rndMainViewRenderFunction(Camera *camera)
         primErrorMessagePrint();
         glDisable(GL_DEPTH_TEST);                           //and infinitely far away
         primErrorMessagePrint();
-        if (singlePlayerGame && spGetCurrentMission() == MISSION_13_THE_KAROS_GRAVEYARD)
+        if (singlePlayerGame && (!RenderStars || !campaignCurrentMissionRenderStars() || (campaignIsClassicActive() && spGetCurrentMission() == MISSION_13_THE_KAROS_GRAVEYARD)))
         {
-            // third arg = draw stars => don't draw stars at Karos graveyard since the large
-            // hulks would obscure them but if we're not drawing backgrounds for performance
-            // reasons anyway, then draw stars to provide player with orientation reference
+            // third arg = draw stars => declarative render_stars = false suppresses background stars unless backgrounds are hidden
             rndBackgroundRender(BG_RADIUS, camera, !showBackgrounds);
         }
         else
@@ -2563,26 +2974,8 @@ void rndMainViewRenderFunction(Camera *camera)
     lightSetLighting();
 #endif
 
-    //render all worlds in the universe
-    for (i = 0; i < UNIV_NUMBER_WORLDS; i++)
-    {
-        if (universe.world[i] != NULL)
-        {                                                   //if this one defined
-            if (universe.world[i]->header.objtype == OBJ_DerelictType)
-            {                                               //if it's a derelict
-                rndRenderAHomeworld(camera, universe.world[i]);
-            }
-            else
-            {                                               //else it must be a world effect
-                dbgAssertOrIgnore(universe.world[i]->header.objtype == OBJ_EffectType);
-                rndRenderAWorldEffect(camera, (Effect *)universe.world[i]);
-            }
-        }
-        else
-        {                                                   //stop processing worlds
-            break;
-        }
-    }
+    //render all worlds (unlimited worldRender derelicts + world effects)
+    rndRenderAllWorlds(camera, TRUE);
     if (rndPreObjectCallback != NULL)
     {                                                       //render the pre-object callback if needed
         rendercallback rc = rndPreObjectCallback;
@@ -2642,7 +3035,8 @@ dontdraw:
                 Ship* ship = (Ship*)spaceobj;
                 if (ship->staticinfo->common.LOD != NULL)
                 {
-                    if(!bitTest(ship->header.flags,SOF_Cloaked) ||
+                    if((editorIsActive() && !editorGet()->playtesting) ||
+                       !bitTest(ship->header.flags,SOF_Cloaked) ||
                        ship->playerowner == universe.curPlayerPtr ||
                        (proximityCanPlayerSeeShip(universe.curPlayerPtr,ship)))       //if ship isn't cloaked or it is the players
                     {
@@ -2976,7 +3370,7 @@ dontdraw:
                         }
 
                         rndFade(spaceobj, camera);
-                        if (!bitTest(spaceobj->header.flags, SOF_Cloaked) || (ship->playerowner == universe.curPlayerPtr) || proximityCanPlayerSeeShip(universe.curPlayerPtr,ship))
+                        if ((editorIsActive() && !editorGet()->playtesting) || !bitTest(spaceobj->header.flags, SOF_Cloaked) || (ship->playerowner == universe.curPlayerPtr) || proximityCanPlayerSeeShip(universe.curPlayerPtr,ship))
 
                         {
                             udword idx;
@@ -3024,7 +3418,7 @@ dontdraw:
             case OBJ_GasType:
             case OBJ_MissileType:
                 //cloaked effect hack...change later when implement 'stages maybe'
-                if(bitTest(spaceobj->header.flags,SOF_Cloaked))
+                if(!(editorIsActive() && !editorGet()->playtesting) && bitTest(spaceobj->header.flags,SOF_Cloaked))
                     break;   //if it isn't cloaked, or it is and it is the local players field draw it
 
                 if (spaceobj->staticinfo->LOD != NULL)
@@ -3089,12 +3483,16 @@ dontdraw:
                             switch (spaceobj->header.objtype)
                             {
                             case OBJ_GasType:
+                                goto renderDefault;
                             case OBJ_DustType:
-                                rndFade(spaceobj, camera);
-                                meshRenders++;
-                                cloudRenderSystem((void*)level->pData, ((DustCloud*)spaceobj)->stub, spaceobj->currentLOD);
-//                                shipsAtLOD[spaceobj->currentLOD]++;
-                                rndUnFade();
+                                if (((DustCloud*)spaceobj)->stub != NULL)
+                                {
+                                    rndFade(spaceobj, camera);
+                                    meshRenders++;
+                                    cloudRenderSystem((void*)level->pData, ((DustCloud*)spaceobj)->stub, spaceobj->currentLOD);
+//                                    shipsAtLOD[spaceobj->currentLOD]++;
+                                    rndUnFade();
+                                }
                                 break;
                             case OBJ_MissileType:
                                 colorScheme = ((Missile *)spaceobj)->colorScheme;
@@ -4019,6 +4417,7 @@ DEFINE_TASK(rndRenderTask)
             }
             else if (!feDontFlush)
             {
+                editorUiRender();
                 rndFlush();
             }
             feDontFlush = FALSE;
@@ -4633,6 +5032,18 @@ void rndClear(void)
     Outputs     :
     Return      :
 ----------------------------------------------------------------------------*/
+void rndNotifyWindowResized(void)
+{
+    if (sdlwindow != NULL)
+    {
+        SDL_GL_GetDrawableSize(sdlwindow, &MAIN_WindowWidthActual, &MAIN_WindowHeightActual);
+        if (MAIN_WindowWidthActual > 0 && MAIN_WindowHeightActual > 0)
+        {
+            glViewport(0, 0, MAIN_WindowWidthActual, MAIN_WindowHeightActual);
+        }
+    }
+}
+
 void rndFlush(void)
 {
     glFlush();
@@ -4640,6 +5051,18 @@ void rndFlush(void)
 #ifdef HW_ENABLE_GLES
     eglSwapBuffers(egl_display, egl_surface);
 #else
-    SDL_GL_SwapWindow(sdlwindow);
+    if (sdlwindow != NULL)
+    {
+        SDL_GL_SwapWindow(sdlwindow);
+    }
 #endif
+    if (!rndSwapIntervalActive)
+    {
+        Uint64 now = SDL_GetTicks64();
+        if (rndLastFrameTickMs != 0 && now - rndLastFrameTickMs < 16)
+        {
+            SDL_Delay((Uint32)(16 - (now - rndLastFrameTickMs)));
+        }
+        rndLastFrameTickMs = SDL_GetTicks64();
+    }
 }

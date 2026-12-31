@@ -163,9 +163,11 @@ void rndClearToBlack(void);
 void rndAllClearToBlack(void);
 void rndClear(void);
 void rndFlush(void);
+void rndNotifyWindowResized(void);
 
 //render utility functions
 void rndRenderAHomeworld(void* camera, void *world);
+void rndRenderAllWorlds(void* camera, bool32 renderWorldEffects);
 bool32 rndShipVisible(SpaceObj* spaceobj, Camera* camera);
 bool32 rndShipVisibleUsingCoordSys(SpaceObj* spaceobj, Camera* camera);
 void rndDrawScissorBars(bool32 scissorEnabled);

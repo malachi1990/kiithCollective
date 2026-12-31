@@ -16,6 +16,7 @@
 #include "AIPlayer.h"
 #include "AIShip.h"
 #include "AutoDownloadMap.h"
+#include "EngineAPI.h"
 #include "Bounties.h"
 #include "Captaincy.h"
 #include "Collision.h"
@@ -873,6 +874,10 @@ scriptStructEntry DerelictStaticScriptTable[] =
 
     { "scaleFactor",          scriptSetReal32CB,   &(derelictStaticInfos[0].scaleFactor),  &(derelictStaticInfos[0]) },
     { "worldRender",                scriptSetBool,   &(derelictStaticInfos[0].worldRender),  &(derelictStaticInfos[0]) },
+    { "hasRings",                   scriptSetBool,   &(derelictStaticInfos[0].hasRings),  &(derelictStaticInfos[0]) },
+    { "ringInnerRadius",      scriptSetReal32CB,   &(derelictStaticInfos[0].ringInnerRadius),  &(derelictStaticInfos[0]) },
+    { "ringOuterRadius",      scriptSetReal32CB,   &(derelictStaticInfos[0].ringOuterRadius),  &(derelictStaticInfos[0]) },
+    { "ringTiltDeg",          scriptSetReal32CB,   &(derelictStaticInfos[0].ringTiltDeg),  &(derelictStaticInfos[0]) },
 
     { "salvageable",                scriptSetBool,   &(derelictStaticInfos[0].salvageable),  &(derelictStaticInfos[0]) },
 
@@ -1822,10 +1827,119 @@ void InitStatDerelictInfo(DerelictStaticInfo *derelictStatInfo, DerelictType der
     {
         InitStatDerelictInfoByPath(derelictStatInfo, derelicttype, directory,shipname);
     }
-    scriptSetNAVLightStatics(directory, shipname, (ShipStaticInfo *)derelictStatInfo);
-    if (derelictStatInfo->navlightStaticInfo != NULL)
+    else if (derelicttype == Saturn)
     {
-        mexGetNAVLightStaticInfo(derelictStatInfo->navlightStaticInfo,derelictStatInfo->common.pMexData);
+        /* Procedural-ring planet: reuse PlanetOfOrigin sphere mesh when no custom Saturn.shp is present. */
+        if (fileExists("Derelicts/PlanetOfOrigin.shp", 0))
+        {
+            strcpy(shipname, "PlanetOfOrigin.shp");
+            snprintf(fullshipname, sizeof(fullshipname), "%s%s", directory, shipname);
+            InitStatDerelictInfoByPath(derelictStatInfo, derelicttype, directory, shipname);
+        }
+        else if (fileExists("Derelicts/Homeworld.shp", 0))
+        {
+            strcpy(shipname, "Homeworld.shp");
+            snprintf(fullshipname, sizeof(fullshipname), "%s%s", directory, shipname);
+            InitStatDerelictInfoByPath(derelictStatInfo, derelicttype, directory, shipname);
+        }
+        derelictStatInfo->derelicttype = Saturn;
+        derelictStatInfo->worldRender = TRUE;
+        derelictStatInfo->hasRings = TRUE;
+        derelictStatInfo->ringInnerRadius = 1.32f;
+        derelictStatInfo->ringOuterRadius = 2.40f;
+        derelictStatInfo->ringTiltDeg = 26.7f;
+        derelictStatInfo->ringColorR = 218;
+        derelictStatInfo->ringColorG = 196;
+        derelictStatInfo->ringColorB = 152;
+    }
+    else if (derelicttype == Neptune)
+    {
+        /* Authored-asset-ready ringed planet: prefers custom Derelicts/Neptune.shp (multi-object
+           sphere + ring mesh); falls back to AngelMoon sphere with subtle icy-blue procedural rings. */
+        if (fileExists("Derelicts/AngelMoon.shp", 0))
+        {
+            strcpy(shipname, "AngelMoon.shp");
+            snprintf(fullshipname, sizeof(fullshipname), "%s%s", directory, shipname);
+            InitStatDerelictInfoByPath(derelictStatInfo, derelicttype, directory, shipname);
+        }
+        else if (fileExists("Derelicts/PlanetOfOrigin.shp", 0))
+        {
+            strcpy(shipname, "PlanetOfOrigin.shp");
+            snprintf(fullshipname, sizeof(fullshipname), "%s%s", directory, shipname);
+            InitStatDerelictInfoByPath(derelictStatInfo, derelicttype, directory, shipname);
+        }
+        derelictStatInfo->derelicttype = Neptune;
+        derelictStatInfo->worldRender = TRUE;
+        derelictStatInfo->hasRings = TRUE;
+        derelictStatInfo->ringInnerRadius = 1.38f;
+        derelictStatInfo->ringOuterRadius = 2.02f;
+        derelictStatInfo->ringTiltDeg = 28.3f;
+        derelictStatInfo->ringColorR = 132;
+        derelictStatInfo->ringColorG = 168;
+        derelictStatInfo->ringColorB = 224;
+    }
+    else if (derelicttype == Mercury || derelicttype == Venus || derelicttype == Earth ||
+             derelicttype == Mars || derelicttype == Jupiter || derelicttype == Uranus)
+    {
+        /* Solar-system background planets: prefer custom Derelicts/<Name>.shp, else reuse
+           PlanetOfOrigin/Homeworld/AngelMoon sphere mesh with GameData/Derelicts/<Name>.png override. */
+        if (fileExists("Derelicts/PlanetOfOrigin.shp", 0))
+        {
+            strcpy(shipname, "PlanetOfOrigin.shp");
+            snprintf(fullshipname, sizeof(fullshipname), "%s%s", directory, shipname);
+            InitStatDerelictInfoByPath(derelictStatInfo, derelicttype, directory, shipname);
+        }
+        else if (fileExists("Derelicts/Homeworld.shp", 0))
+        {
+            strcpy(shipname, "Homeworld.shp");
+            snprintf(fullshipname, sizeof(fullshipname), "%s%s", directory, shipname);
+            InitStatDerelictInfoByPath(derelictStatInfo, derelicttype, directory, shipname);
+        }
+        derelictStatInfo->derelicttype = derelicttype;
+        derelictStatInfo->worldRender = TRUE;
+        if (derelicttype == Uranus)
+        {
+            derelictStatInfo->hasRings = TRUE;
+            derelictStatInfo->ringInnerRadius = 1.45f;
+            derelictStatInfo->ringOuterRadius = 1.98f;
+            derelictStatInfo->ringTiltDeg = 97.8f;
+            derelictStatInfo->ringColorR = 176;
+            derelictStatInfo->ringColorG = 224;
+            derelictStatInfo->ringColorB = 232;
+        }
+    }
+
+    if (derelicttype == Saturn && !derelictStatInfo->hasRings)
+    {
+        derelictStatInfo->worldRender = TRUE;
+        derelictStatInfo->hasRings = TRUE;
+        if (derelictStatInfo->ringInnerRadius <= 0.0f) derelictStatInfo->ringInnerRadius = 1.32f;
+        if (derelictStatInfo->ringOuterRadius <= derelictStatInfo->ringInnerRadius) derelictStatInfo->ringOuterRadius = 2.40f;
+        if (derelictStatInfo->ringTiltDeg == 0.0f) derelictStatInfo->ringTiltDeg = 26.7f;
+        derelictStatInfo->ringColorR = 218;
+        derelictStatInfo->ringColorG = 196;
+        derelictStatInfo->ringColorB = 152;
+    }
+    else if (derelicttype == Neptune)
+    {
+        derelictStatInfo->worldRender = TRUE;
+        if (derelictStatInfo->ringColorR == 0 && derelictStatInfo->ringColorG == 0 && derelictStatInfo->ringColorB == 0)
+        {
+            derelictStatInfo->ringColorR = 132;
+            derelictStatInfo->ringColorG = 168;
+            derelictStatInfo->ringColorB = 224;
+        }
+        if (derelictStatInfo->ringInnerRadius <= 0.0f) derelictStatInfo->ringInnerRadius = 1.38f;
+        if (derelictStatInfo->ringOuterRadius <= derelictStatInfo->ringInnerRadius) derelictStatInfo->ringOuterRadius = 2.02f;
+        if (derelictStatInfo->ringTiltDeg == 0.0f) derelictStatInfo->ringTiltDeg = 28.3f;
+    }
+    if (fileExists(fullshipname, 0))
+    {
+        scriptSetNAVLightStatics(directory, shipname, (ShipStaticInfo *)derelictStatInfo);
+        if (derelictStatInfo->navlightStaticInfo != NULL)
+        {
+            mexGetNAVLightStaticInfo(derelictStatInfo->navlightStaticInfo,derelictStatInfo->common.pMexData);
+        }
     }
 }
 
@@ -2992,12 +3106,21 @@ void universeLoadEverythingNeeded(void)
     {
         bitSetTo(nebulaStaticInfos[nebulatype].common.infoFlags, IF_InfoNeeded, LoadInfoNumber());
     }
-    for (derelicttype=0;derelicttype<NUM_DERELICTTYPES;derelicttype++)
+    DerelictType numSavedDerelictTypes = (saveGameVersionNumber < SAVE_VERSION_NUMBER_HWSDL_3)
+        ? Saturn
+        : NUM_DERELICTTYPES;
+
+    for (derelicttype=0;derelicttype<numSavedDerelictTypes;derelicttype++)
     {
         DerelictStaticInfo *dstaticinfo = &derelictStaticInfos[derelicttype];
         data = LoadInfoNumber();
         bitSetTo(dstaticinfo->common.infoFlags, IF_InfoNeeded, datab[0]);
         unbitpackTeamColor(dstaticinfo->shipOrDerelict.teamColor,datab[1]);
+    }
+    for (derelicttype=numSavedDerelictTypes;derelicttype<NUM_DERELICTTYPES;derelicttype++)
+    {
+        DerelictStaticInfo *dstaticinfo = &derelictStaticInfos[derelicttype];
+        bitClear(dstaticinfo->common.infoFlags, IF_InfoNeeded);
     }
     for (shiprace=0;shiprace<NUM_RACES;shiprace++)
     {
@@ -3621,6 +3744,8 @@ void universeReset(void)
     ccReset(&universe.mainCameraCommand);
 
     pingAllPingsDelete();
+    hazardZonesReset();
+    levelResetLiveObjects();
 
     cmReset(); // Free carrier factory pointers in construction manager
 
@@ -3795,6 +3920,12 @@ DEFINE_TASK(universeUpdateTask)
 
     for(;;)
     {
+        if (!multiPlayerGame && hwEngineIsSimPaused() && !hwEngineSimShouldRun())
+        {
+            taskYield(0);
+            continue;
+        }
+
         if ((multiPlayerGame) && (startingGame) && (gameIsRunning) && ((IAmCaptain) && (!multiPlayerGameUnderWay)))
         {
             if (checkPlayersReady())
@@ -4156,6 +4287,26 @@ ShipStaticInfo *GetShipStaticInfoSafe(ShipType shiptype,ShipRace shiprace)
     }
 
     return shipstatic;
+}
+
+ShipStaticInfo *GetShipStaticInfoSlot(ShipType shiptype,ShipRace shiprace)
+{
+    ShipStaticInfo *raceInfo;
+    sdword offset;
+
+    if (shiprace >= NUM_RACES || shiptype >= TOTAL_NUM_SHIPS)
+    {
+        return NULL;
+    }
+
+    raceInfo = RaceShipStaticInfos[shiprace];
+    offset = shiptype - FirstShipTypeOfRace[shiprace];
+    if (offset < 0 || offset >= NumShipTypesInRace[shiprace])
+    {
+        return NULL;
+    }
+
+    return &raceInfo[offset];
 }
 
 /*-----------------------------------------------------------------------------

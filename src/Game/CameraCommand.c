@@ -10,6 +10,7 @@
 #include "CameraCommand.h"
 
 #include "Alliance.h"
+#include "Editor.h"
 #include "FastMath.h"
 #include "Select.h"
 #include "Sensors.h"
@@ -194,6 +195,11 @@ void ccCollapseFocusStack(CameraCommand *cameracommand)
 {
     CameraStackEntry *entry;
     static long CollapseCount = 0;
+
+    if (editorIsActive() && !editorGet()->playtesting)
+    {
+        return;
+    }
 
     CollapseCount++;
     if(CollapseCount < CollapseInterval)

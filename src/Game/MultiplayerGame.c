@@ -22,6 +22,8 @@
 #include "GameChat.h"
 #include "Globals.h"
 #include "mainswitches.h"
+#include "HWFileDialog.h"
+#include "MapBundle.h"
 #include "Memory.h"
 #include "mouse.h"
 #include "MultiplayerLANGame.h"
@@ -513,6 +515,7 @@ udword mgPlayerLimit = 0;
 //  Callbacks for the connection type screen.
 void mgConnectionBack               (char *name, featom *atom);
 void mgSkirmish                     (char *name, featom *atom);
+void mgImportMap                    (char *name, featom *atom);
 void mgLANIPX                       (char *name, featom *atom);
 void mgInternetWON                  (char *name, featom *atom);
 
@@ -686,6 +689,7 @@ fecallback      mgCallBack[]=
 //  Callbacks for the connection type screen.
     {mgConnectionBack               ,   "MG_ConnectionBack"             },
     {mgSkirmish                     ,   "MG_Skirmish"                   },
+    {mgImportMap                    ,   "MG_ImportMap"                  },
     {mgLANIPX                       ,   "MG_LANIPX"                     },
     {mgInternetWON                  ,   "MG_InternetWON"                },
 
@@ -1798,6 +1802,44 @@ void mgConnectionBack(char *name, featom *atom)
 //    mgScreensAdded=0;
 
     currentScreen = -1;
+}
+
+static void mgOnMapFileSelected(const char *selectedPath)
+{
+    char mapName[MAP_BUNDLE_NAME_MAX];
+    char mapTitle[MAP_BUNDLE_TITLE_MAX];
+    sdword maxPlayers = 2;
+    char *mpRootDir;
+
+    if (selectedPath == NULL || selectedPath[0] == '\0')
+    {
+        return;
+    }
+
+    mpRootDir = filePathPrepend("MultiPlayer", FF_HomeworldDataPath);
+    if (!mapBundleImportToDir(selectedPath, mpRootDir,
+                              mapName, sizeof(mapName),
+                              mapTitle, sizeof(mapTitle),
+                              &maxPlayers))
+    {
+        dbgMessagef("mgImportMap: failed to import '%s'", selectedPath);
+        return;
+    }
+
+    spReloadScenarios(mapTitle);
+    memStrncpy(tpGameCreated.MapName, spScenarios[spCurrentSelected].fileSpec, MAX_MAPNAME_LEN);
+    memStrncpy(tpGameCreated.DisplayMapName, mapTitle, MAX_MAPNAME_LEN);
+    dbgMessagef("mgImportMap: imported '%s' (%s, %d players)", mapName, mapTitle, (int)maxPlayers);
+}
+
+void mgImportMap(char *name, featom *atom)
+{
+    if (FEFIRSTCALL(atom))
+    {
+        return;
+    }
+
+    hwFileDialogOpen(NULL, ".hwmap,.level", mgOnMapFileSelected);
 }
 
 void mgSkirmish(char *name, featom *atom)

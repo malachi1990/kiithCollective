@@ -8,9 +8,11 @@
 
 #ifdef _WIN32
     #include <io.h>
+    #include <direct.h>
 #else
     #include <sys/stat.h>
     #include <dirent.h>
+    #include <unistd.h>
 #endif
 
 #include <stdlib.h>
@@ -54,12 +56,15 @@ char DefaultScenario[100] = "Default";
 void spScenarioWindowInit(char *name, featom *atom);
 void spScenarioNameDraw(featom *atom, regionhandle region);
 void spScenarioBitmap(featom *atom, regionhandle region);
+void spScenarioFileDraw(featom *atom, regionhandle region);
+void spRemoveMap(char *name, featom *atom);
 
 //void spScenarioBitmap(char *name, featom *atom);
 
 fecallback spCallbacks[] =
 {
     {spScenarioWindowInit, "CS_ScenarioWindowInit"},
+    {spRemoveMap,          "CS_RemoveMap"},
     //{spScenarioBitmap, "CS_ScenarioBitmap"},
     {NULL, NULL}
 };
@@ -67,7 +72,8 @@ fecallback spCallbacks[] =
 fedrawcallback spDrawCallbacks[] =
 {
     {spScenarioNameDraw,   "CS_ScenarioName"},
-    {spScenarioBitmap, "CS_ScenarioBitmap"},
+    {spScenarioBitmap,     "CS_ScenarioBitmap"},
+    {spScenarioFileDraw,   "CS_ScenarioFile"},
     {NULL, NULL}
 };
 
@@ -237,8 +243,11 @@ void spScenarioNameDraw(featom *atom, regionhandle region)
 
     if (useDisplayName)
         memStrncpy(scenarioName, tpGameCreated.DisplayMapName, 127);
-    else
+    else if (spScenarios != NULL && spCurrentSelected >= 0 && spCurrentSelected < spNumberScenarios &&
+             spScenarios[spCurrentSelected].title != NULL)
         memStrncpy(scenarioName, spScenarios[spCurrentSelected].title, 127);
+    else
+        memStrncpy(scenarioName, tpGameCreated.DisplayMapName, 127);
     for (i = 0; (scenarioName[i] = toupper(scenarioName[i])); i++) { }
     fontPrintf(r->x0, r->y0, FEC_ListItemSelected, scenarioName);
     fontMakeCurrent(fhSave);
@@ -440,6 +449,10 @@ void spTitleListLoad(void)
             goto alreadyLoaded;                             //break-continue
         }
 
+        if (spNumberScenarios > 0 && (spCurrentSelected < 0 || spCurrentSelected >= spNumberScenarios))
+        {
+            spCurrentSelected = 0;
+        }
         for (index = 0; index < spNumberScenarios; index++)
         {
             if (!strcasecmp(spScenarios[index].fileSpec, fileName))
@@ -488,9 +501,18 @@ alreadyLoaded:;
             {                                               //if this is a numeral
 				sscanf( pString, "%d", &numplayers );
                 memset(fileName, 0, PATH_MAX);
-                strncpy(fileName, find.name, pString - find.name);//copy the start of the string
-                memStrncpy(bitmapfileName, find.name, pString - find.name + 1);//copy the start of the string
-                strcat(fileName, "%d");                     //make something like: 'StdGame%d'
+                if (pString[1] == '\0')
+                {
+                    strncpy(fileName, find.name, pString - find.name);//copy the start of the string
+                    memStrncpy(bitmapfileName, find.name, pString - find.name + 1);//copy the start of the string
+                    strcat(fileName, "%d");                     //make something like: 'StdGame%d'
+                }
+                else
+                {
+                    /* Preserve exact name when digits are followed by a suffix (e.g. coliseo2_custom) */
+                    strncpy(fileName, find.name, PATH_MAX - 1);
+                    strncpy(bitmapfileName, find.name, PATH_MAX - 1);
+                }
             }
         }
         if (numplayers == 0)
@@ -509,6 +531,10 @@ alreadyLoaded:;
             goto alreadyLoadedFromFileSystem;
         }
 
+        if (spNumberScenarios > 0 && (spCurrentSelected < 0 || spCurrentSelected >= spNumberScenarios))
+        {
+            spCurrentSelected = 0;
+        }
         for (index = 0; index < spNumberScenarios; index++)
         {
             if (!strcasecmp(spScenarios[index].fileSpec, fileName))
@@ -557,9 +583,19 @@ alreadyLoadedFromFileSystem:;
                 {                                               //if this is a numeral
                     sscanf( pString, "%d", &numplayers );
                     memset(fileName, 0, PATH_MAX);
-                    memStrncpy(fileName, dir_entry->d_name, pString - dir_entry->d_name + 1);       //copy the start of the string
-                    memStrncpy(bitmapfileName, dir_entry->d_name, pString - dir_entry->d_name + 1); //copy the start of the string
-                    strcat(fileName, "%d");                     //make something like: 'StdGame%d'
+                    if (pString[1] == '\0')
+                    {
+                        memStrncpy(fileName, dir_entry->d_name, pString - dir_entry->d_name + 1);       //copy the start of the string
+                        memStrncpy(bitmapfileName, dir_entry->d_name, pString - dir_entry->d_name + 1); //copy the start of the string
+                        strcat(fileName, "%d");                     //make something like: 'StdGame%d'
+                    }
+                    else
+                    {
+                        /* Preserve exact name when digits are followed by a suffix (e.g. coliseo2_custom) */
+                        memset(bitmapfileName, 0, PATH_MAX);
+                        strncpy(fileName, dir_entry->d_name, PATH_MAX - 1);
+                        strncpy(bitmapfileName, dir_entry->d_name, PATH_MAX - 1);
+                    }
                 }
             }
 
@@ -575,7 +611,11 @@ alreadyLoadedFromFileSystem:;
                 continue;
             }
             
-            for (index = 0; index < spNumberScenarios; index++)
+            if (spNumberScenarios > 0 && (spCurrentSelected < 0 || spCurrentSelected >= spNumberScenarios))
+        {
+            spCurrentSelected = 0;
+        }
+        for (index = 0; index < spNumberScenarios; index++)
             {
                 if (strcasecmp(spScenarios[index].fileSpec, fileName))
                     continue;
@@ -667,6 +707,353 @@ void spShutdown(void)
     memFree(spScenarios);
 }
 
+/*-----------------------------------------------------------------------------
+    Name        : spReloadScenarios
+    Description : Frees and reloads the skirmish/multiplayer scenario list so
+                  newly imported maps become selectable without restarting.
+----------------------------------------------------------------------------*/
+void spReloadScenarios(const char *selectTitle)
+{
+    sdword index;
+
+    if (spScenarios != NULL)
+    {
+        for (index = 0; index < spNumberScenarios; index++)
+        {
+            memFree(spScenarios[index].bitmapfileSpec);
+            memFree(spScenarios[index].fileSpec);
+            memFree(spScenarios[index].title);
+        }
+        memFree(spScenarios);
+        spScenarios = NULL;
+    }
+
+    spNumberScenarios = 0;
+    spScenarioListLength = SCP_ScenarioListLength;
+    spCurrentSelected = 0;
+    spScenarios = memAlloc(spScenarioListLength * sizeof(spscenario), "spScenarios", NonVolatile);
+    spTitleListLoad();
+
+    if (selectTitle != NULL && selectTitle[0] != '\0')
+    {
+        for (index = 0; index < spNumberScenarios; index++)
+        {
+            if (spScenarios[index].title != NULL && strcasecmp(spScenarios[index].title, selectTitle) == 0)
+            {
+                spCurrentSelected = index;
+                break;
+            }
+        }
+    }
+    if (spCurrentSelected >= spNumberScenarios)
+    {
+        spCurrentSelected = 0;
+    }
+}
+
+/*-----------------------------------------------------------------------------
+    Name        : spGetScenarioDiskPath
+    Description : Resolves the selected skirmish map's associated file on disk
+                  (or notes that it is packed inside Homeworld.big).
+----------------------------------------------------------------------------*/
+static bool32 spGetScenarioDiskPath(const char *fileSpec, char *outPath, size_t outMax)
+{
+    static const char *kRoots[] = {
+        "GameData/MultiPlayer",
+        "GameData/multiplayer",
+        "GameData/Mods/base_migrated_demo/multiplayer",
+        "MultiPlayer",
+        "multiplayer"
+    };
+    size_t i;
+    struct stat st;
+
+    if (outPath == NULL || outMax == 0)
+    {
+        return FALSE;
+    }
+    outPath[0] = '\0';
+    if (fileSpec == NULL || fileSpec[0] == '\0')
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < sizeof(kRoots) / sizeof(kRoots[0]); i++)
+    {
+        snprintf(outPath, outMax, "%s/%s/%s.level", kRoots[i], fileSpec, fileSpec);
+        if (stat(outPath, &st) == 0)
+        {
+            return TRUE;
+        }
+    }
+
+    {
+        char rel[256];
+        char *full;
+        snprintf(rel, sizeof(rel), "MultiPlayer/%s/%s.level", fileSpec, fileSpec);
+        full = filePathPrepend(rel, FF_HomeworldDataPath);
+        if (full != NULL && stat(full, &st) == 0)
+        {
+            snprintf(outPath, outMax, "%s", full);
+            return TRUE;
+        }
+    }
+
+    snprintf(outPath, outMax, "Homeworld.big: MultiPlayer/%s/%s.level", fileSpec, fileSpec);
+    return FALSE;
+}
+
+static bool32 spRemoveDirRecursive(const char *dirPath)
+{
+#ifdef _WIN32
+    return (_rmdir(dirPath) == 0) ? TRUE : FALSE;
+#else
+    DIR *d = opendir(dirPath);
+    struct dirent *ent;
+    char child[512];
+    if (d == NULL)
+    {
+        return FALSE;
+    }
+    while ((ent = readdir(d)) != NULL)
+    {
+        struct stat st;
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+        {
+            continue;
+        }
+        snprintf(child, sizeof(child), "%s/%s", dirPath, ent->d_name);
+        if (stat(child, &st) == 0 && S_ISDIR(st.st_mode))
+        {
+            spRemoveDirRecursive(child);
+        }
+        else
+        {
+            remove(child);
+        }
+    }
+    closedir(d);
+    return (rmdir(dirPath) == 0) ? TRUE : FALSE;
+#endif
+}
+
+static sdword spGetActiveScenarioIndex(void)
+{
+    sdword index;
+    if (spScenarioListWindow != NULL && spScenarioListWindow->CurLineSelected != NULL && spScenarios != NULL)
+    {
+        for (index = 0; index < spNumberScenarios; index++)
+        {
+            if (spScenarioListWindow->CurLineSelected->data == (ubyte *)&spScenarios[index])
+            {
+                return index;
+            }
+        }
+    }
+    if (spCurrentSelected >= 0 && spCurrentSelected < spNumberScenarios)
+    {
+        return spCurrentSelected;
+    }
+    return -1;
+}
+
+void spNewItem(void);
+
+static void spRefreshScenarioListWindow(void)
+{
+    sdword index;
+    fonthandle oldfont;
+    if (spScenarioListWindow == NULL)
+    {
+        return;
+    }
+    oldfont = fontMakeCurrent(spListFont);
+    uicListRemoveAllItems(spScenarioListWindow);
+    for (index = 0; index < spNumberScenarios; index++)
+    {
+        if (index == spCurrentSelected)
+        {
+            uicListAddItem(spScenarioListWindow, (ubyte *)&spScenarios[index],
+                           UICLI_CanSelect | UICLI_Selected, UICLW_AddToTail);
+        }
+        else
+        {
+            uicListAddItem(spScenarioListWindow, (ubyte *)&spScenarios[index],
+                           UICLI_CanSelect, UICLW_AddToTail);
+        }
+    }
+    fontMakeCurrent(oldfont);
+    if (spScenarioListWindow->CurLineSelected != NULL)
+    {
+        spNewItem();
+    }
+}
+
+void spRemoveMap(char *name, featom *atom)
+{
+    sdword idx;
+    const char *fileSpec;
+    char *mpRoot;
+    char dirPath[512];
+    char resolvedName[PATH_MAX];
+    struct stat st;
+    bool32 removedAny = FALSE;
+    bool32 existsInBig = FALSE;
+    (void)name;
+
+    if (FEFIRSTCALL(atom))
+    {
+        return;
+    }
+    idx = spGetActiveScenarioIndex();
+    if (idx < 0 || spScenarios == NULL || spScenarios[idx].fileSpec == NULL)
+    {
+        return;
+    }
+    fileSpec = spScenarios[idx].fileSpec;
+    if (fileSpec[0] == '\0' || strstr(fileSpec, "..") != NULL ||
+        strchr(fileSpec, '/') != NULL || strchr(fileSpec, '\\') != NULL)
+    {
+        dbgMessagef("spRemoveMap: refusing unsafe map name '%s'", fileSpec);
+        return;
+    }
+
+    mpRoot = filePathPrepend("MultiPlayer", FF_HomeworldDataPath);
+    if (mpRoot == NULL)
+    {
+        return;
+    }
+
+    if (strstr(fileSpec, "%d") != NULL)
+    {
+        sdword p;
+        for (p = spScenarios[idx].minplayers; p <= spScenarios[idx].maxplayers; p++)
+        {
+            char relLevel[PATH_MAX];
+            snprintf(resolvedName, sizeof(resolvedName), fileSpec, (int)p);
+            if (strstr(resolvedName, "..") != NULL ||
+                strchr(resolvedName, '/') != NULL || strchr(resolvedName, '\\') != NULL)
+            {
+                continue;
+            }
+            snprintf(dirPath, sizeof(dirPath), "%s/%s", mpRoot, resolvedName);
+            if (stat(dirPath, &st) == 0 && S_ISDIR(st.st_mode))
+            {
+                if (spRemoveDirRecursive(dirPath))
+                {
+                    dbgMessagef("spRemoveMap: removed '%s'", dirPath);
+                    removedAny = TRUE;
+                }
+                else
+                {
+                    dbgMessagef("spRemoveMap: failed to remove '%s'", dirPath);
+                }
+            }
+            snprintf(relLevel, sizeof(relLevel), "MultiPlayer/%s/%s.level", resolvedName, resolvedName);
+            if (fileExists(relLevel, 0))
+            {
+                existsInBig = TRUE;
+            }
+        }
+    }
+    else
+    {
+        char relLevel[PATH_MAX];
+        snprintf(dirPath, sizeof(dirPath), "%s/%s", mpRoot, fileSpec);
+        if (stat(dirPath, &st) == 0 && S_ISDIR(st.st_mode))
+        {
+            if (spRemoveDirRecursive(dirPath))
+            {
+                dbgMessagef("spRemoveMap: removed '%s'", dirPath);
+                removedAny = TRUE;
+            }
+            else
+            {
+                dbgMessagef("spRemoveMap: failed to remove '%s'", dirPath);
+            }
+        }
+        snprintf(relLevel, sizeof(relLevel), "MultiPlayer/%s/%s.level", fileSpec, fileSpec);
+        if (fileExists(relLevel, 0))
+        {
+            existsInBig = TRUE;
+        }
+    }
+
+    if (!removedAny)
+    {
+        if (!existsInBig)
+        {
+            dbgMessagef("spRemoveMap: '%s' is missing on disk and in Homeworld.big; pruning from selector", fileSpec);
+            memFree(spScenarios[idx].bitmapfileSpec);
+            memFree(spScenarios[idx].fileSpec);
+            memFree(spScenarios[idx].title);
+            for (; idx < spNumberScenarios - 1; idx++)
+            {
+                spScenarios[idx] = spScenarios[idx + 1];
+            }
+            spNumberScenarios--;
+            if (spCurrentSelected >= spNumberScenarios)
+            {
+                spCurrentSelected = (spNumberScenarios > 0) ? (spNumberScenarios - 1) : 0;
+            }
+            spRefreshScenarioListWindow();
+            feRenderEverything = TRUE;
+            return;
+        }
+        dbgMessagef("spRemoveMap: '%s' is not a removable disk map in %s", fileSpec, mpRoot);
+        return;
+    }
+
+    spReloadScenarios(NULL);
+    spRefreshScenarioListWindow();
+    feRenderEverything = TRUE;
+}
+
+void spScenarioFileDraw(featom *atom, regionhandle region)
+{
+    sdword idx;
+    char pathBuf[512];
+    char displayBuf[512];
+    const char *label;
+    fonthandle oldFont;
+    rectangle r;
+    sdword availW;
+    (void)atom;
+
+    r = region->rect;
+    primRectSolid2(&r, colRGB(0, 12, 26));
+    primRectOutline2(&r, 1, colRGB(0, 50, 100));
+
+    idx = spGetActiveScenarioIndex();
+    if (idx < 0 || spScenarios == NULL || spScenarios[idx].fileSpec == NULL)
+    {
+        return;
+    }
+
+    spGetScenarioDiskPath(spScenarios[idx].fileSpec, pathBuf, sizeof(pathBuf));
+    oldFont = fontMakeCurrent(spListFont);
+    availW = (r.x1 - r.x0) - 8;
+    label = pathBuf;
+    if (availW > 20 && fontWidth(label) > availW)
+    {
+        size_t len = strlen(pathBuf);
+        size_t off = 0;
+        while (off < len)
+        {
+            snprintf(displayBuf, sizeof(displayBuf), "...%s", pathBuf + off);
+            if (fontWidth(displayBuf) <= availW)
+            {
+                break;
+            }
+            off++;
+        }
+        label = displayBuf;
+    }
+    fontPrint(r.x0 + 4, r.y0 + ((r.y1 - r.y0) - fontHeight(" ")) / 2,
+              colRGB(170, 210, 240), (char *)label);
+    fontMakeCurrent(oldFont);
+}
+
 
 void spNewItem(void);
 
@@ -699,6 +1086,10 @@ void spScenarioWindowInit(char *name, featom *atom)
 
         //spScenarioListWindow->reg.flags |=
 
+        if (spNumberScenarios > 0 && (spCurrentSelected < 0 || spCurrentSelected >= spNumberScenarios))
+        {
+            spCurrentSelected = 0;
+        }
         for (index = 0; index < spNumberScenarios; index++)
         {
             if (index==spCurrentSelected)
@@ -811,6 +1202,10 @@ void spDonePicking(char *name, featom *atom)
 
     if (spScenarioListWindow->CurLineSelected!=NULL)
     {
+        if (spNumberScenarios > 0 && (spCurrentSelected < 0 || spCurrentSelected >= spNumberScenarios))
+        {
+            spCurrentSelected = 0;
+        }
         for (index = 0; index < spNumberScenarios; index++)
         {
             if (spScenarioListWindow->CurLineSelected->data == (ubyte *)&spScenarios[index])
@@ -970,6 +1365,65 @@ static void spDescriptionFontSet(char *directory,char *field,void *dataToFillIn)
     Outputs     :
     Return      :
 ----------------------------------------------------------------------------*/
+static char *spInfoFindFromLevel(const char *fileSpec, sdword minP, sdword maxP)
+{
+    char resolved[PATH_MAX];
+    char levelPath[PATH_MAX];
+    char line[512];
+    sdword p;
+
+    if (fileSpec == NULL || fileSpec[0] == '\0')
+    {
+        return NULL;
+    }
+
+    for (p = minP; p <= maxP; p++)
+    {
+        filehandle handle;
+        if (strstr(fileSpec, "%d") != NULL)
+        {
+            snprintf(resolved, sizeof(resolved), fileSpec, (int)p);
+        }
+        else
+        {
+            snprintf(resolved, sizeof(resolved), "%s", fileSpec);
+        }
+        snprintf(levelPath, sizeof(levelPath), "%s%s/%s.level", scenarioRootPath, resolved, resolved);
+        handle = fileOpen(levelPath, FF_TextMode | FF_ReturnNULLOnFail);
+        if (!handle)
+        {
+            continue;
+        }
+        while (fileLineRead(handle, line, sizeof(line)) != FR_EndOfFile)
+        {
+            if (strncasecmp(line, "; Info:", 7) == 0)
+            {
+                char *text = line + 7;
+                size_t len;
+                while (*text == ' ' || *text == '\t') text++;
+                len = strlen(text);
+                while (len > 0 && (text[len - 1] == '\r' || text[len - 1] == '\n' ||
+                                   text[len - 1] == ' ' || text[len - 1] == '\t'))
+                {
+                    text[--len] = '\0';
+                }
+                fileClose(handle);
+                if (len > 0)
+                {
+                    return memStringDupe(text);
+                }
+                return NULL;
+            }
+        }
+        fileClose(handle);
+        if (strstr(fileSpec, "%d") == NULL)
+        {
+            break;
+        }
+    }
+    return NULL;
+}
+
 void spNewItem(void)
 {
     char bitmapFile[PATH_MAX];
@@ -983,9 +1437,20 @@ void spNewItem(void)
     bmpheader header;
     featom *atom;
 
+    if (spScenarioListWindow == NULL || spScenarioListWindow->CurLineSelected == NULL || spScenarios == NULL)
+    {
+        return;
+    }
     scen = spScenarioListWindow->CurLineSelected->position;
+    if (scen < 0 || scen >= spNumberScenarios)
+    {
+        return;
+    }
     atom = feAtomFindInScreen(feStack[feStackIndex].screen, "CS_ScenarioBitmap");
-    dbgAssertOrIgnore(atom != NULL);
+    if (atom == NULL)
+    {
+        return;
+    }
 
     if (scenarioTexture != TR_InvalidInternalHandle)
     {                                                       //delete the old texture before creating a new one
@@ -1105,6 +1570,13 @@ void spNewItem(void)
             }
         }
 
+        if (spDescription == NULL)
+        {
+            spDescription = spInfoFindFromLevel(spScenarios[scen].fileSpec,
+                                                spScenarios[scen].minplayers,
+                                                spScenarios[scen].maxplayers);
+        }
+
         if (spDescription != NULL)
         {                                                   //if there was real text in that file
             if (spDescriptionFont == FONT_InvalidFontHandle)
@@ -1128,8 +1600,31 @@ void spNewItem(void)
 
         scriptSetStruct(NULL, descriptionFile, StaticMGInfoScriptTable, (ubyte *)gameTypeFromDescription);
     }
+    else
+    {
+        spDescription = spInfoFindFromLevel(spScenarios[scen].fileSpec,
+                                            spScenarios[scen].minplayers,
+                                            spScenarios[scen].maxplayers);
+        if (spDescription != NULL)
+        {
+            if (spDescriptionFont == FONT_InvalidFontHandle)
+            {
+                spDescriptionFont = frFontRegister("default.hff");
+            }
+            textureRect.x0 = atom->x + SCP_TEXTURE_INSET;
+            textureRect.y0 = atom->y + SCP_TEXTURE_INSET;
+            textureRect.x1 = atom->x + atom->width - SCP_TEXTURE_INSET;
+            textureRect.y1 = atom->y + atom->height - SCP_TEXTURE_INSET;
 
-    if (strlen(descriptionFile) > 0 || strlen(bitmapFile) > 0)
+            spDescriptionLines = memAlloc(sizeof(char *) * (textureRect.y1 - textureRect.y0), "DescLines", NonVolatile);
+            chopBuffer = memAlloc(strlen(spDescription) + textureRect.y1 - textureRect.y0, "DescChopped", NonVolatile);
+            spNDescriptionLines = subStringsChop(&textureRect, spDescriptionFont, strlen(spDescription), spDescription, chopBuffer, spDescriptionLines);
+            memFree(spDescription);
+            spDescription = chopBuffer;
+        }
+    }
+
+    if (spDescription != NULL || strlen(descriptionFile) > 0 || strlen(bitmapFile) > 0)
     {                                                       //if there is a description file or a bitmap
         if (spPickerStarted)
         {

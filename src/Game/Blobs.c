@@ -428,16 +428,12 @@ void bobUpdateExtraCollBobInfo(LinkedList *list)
         for (i=0;i<blobObjects->numSpaceObjs;i++)
         {
             spaceobj = blobObjects->SpaceObjPtr[i];
-            // TODO(refactor, 2026-04-28): Apparently it is safe to make the following assumptions at this point.
-            // Maybe get rid of unnecessary ifs below?
-            dbgAssertOrIgnore(spaceobj->staticinfo);
-            dbgAssertOrIgnore(spaceobj->header.objtype != OBJ_MissileType);
-            real32 originalCollSphereSize = spaceobj->staticinfo->staticCollInfo.originalCollSphereSize;
 
             if (spaceobj->header.flags & SOF_Targetable)
             {
                 if(spaceobj->header.objtype != OBJ_MissileType)
                 {
+                    real32 originalCollSphereSize = spaceobj->staticinfo->staticCollInfo.originalCollSphereSize;
                     if (originalCollSphereSize >= BIG_TARGET_SIZE)
                     {
                         numBigTargets++;
@@ -452,6 +448,8 @@ void bobUpdateExtraCollBobInfo(LinkedList *list)
             switch (spaceobj->header.objtype)
             {
                 case OBJ_ShipType:
+                {
+                    real32 originalCollSphereSize = spaceobj->staticinfo->staticCollInfo.originalCollSphereSize;
                     if (originalCollSphereSize >= BIG_SHIP_SIZE)
                     {
                         numBigShips++;
@@ -462,6 +460,7 @@ void bobUpdateExtraCollBobInfo(LinkedList *list)
                     }
                     numShips++;
                     break;
+                }
 
                 case OBJ_BulletType:
                     numBullets++;

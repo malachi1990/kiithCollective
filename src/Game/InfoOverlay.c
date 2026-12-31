@@ -42,7 +42,7 @@
 fonthandle   ioShipListFont=0;
 char         ioShipListFontName[64] = IO_DefaultFont;
 
-ShipListInfo  listinfo[numOverlays + 1]=
+ShipListInfo  listinfo[numOverlays + 2]=
 {
     { 0, 0, LightDefender,         NULL },
     { 0, 0, HeavyDefender,         NULL },
@@ -103,7 +103,8 @@ ShipListInfo  listinfo[numOverlays + 1]=
     { 0, 0, Junk_LGun,             NULL },
     { 0, 0, Junk_SGun,             NULL },
     { 0, 0, ResearchStationBridge, NULL },
-    {-1, 0, ResearchStationTower , NULL }
+    { 0, 0, ResearchStationTower , NULL },
+    {-1, 0, DefaultShip          , NULL }
 };
 
 ShipOverlayInfo overlayinfo[numButtons];
@@ -114,6 +115,8 @@ color ioListTextColor     = IO_ListTextColor;
 color ioSelectedTextColor = IO_SelectedTextColor;
 
 bool32            ioRunning=TRUE;
+static bool32     ioUserEnabled=TRUE;
+static sdword     ioDisableCount=0;
 
 /*=============================================================================
     Logic:
@@ -180,7 +183,9 @@ void ioSetSelection(bool32 shiftrelease)
     {
         if (selSelected.ShipPtr[index]->shiptype < TOTAL_NUM_SHIPS)
         {
-            if (listinfo[lookupforlist[selSelected.ShipPtr[index]->shiptype]].bSelected)
+            sdword listIdx = lookupforlist[selSelected.ShipPtr[index]->shiptype];
+            if (listIdx >= 0 && listIdx < numOverlays && listinfo[listIdx].nShips != -1 &&
+                listinfo[listIdx].bSelected)
             {
 //                if (selSelected.ShipPtr[index]->shiptype!=Mothership)
 //                {
@@ -226,11 +231,15 @@ void ioUpdateShipTotals(void)
         {
             if (selSelected.ShipPtr[index]->shiptype < TOTAL_NUM_SHIPS )
             {
-                listinfo[lookupforlist[selSelected.ShipPtr[index]->shiptype]].nShips++;
+                sdword listIdx = lookupforlist[selSelected.ShipPtr[index]->shiptype];
+                if (listIdx >= 0 && listIdx < numOverlays && listinfo[listIdx].nShips != -1)
+                {
+                    listinfo[listIdx].nShips++;
+                }
             }
         }
 
-        for (index=0,screen=0;listinfo[index].nShips!=-1;index++)
+        for (index=0,screen=0;listinfo[index].nShips!=-1 && screen<numButtons;index++)
         {
             if (listinfo[index].nShips>0)
             {
@@ -255,13 +264,9 @@ void ioUpdateShipTotals(void)
     }
 }
 
-bool32 ioDisable(void)
+static void ioHideAllRegions(void)
 {
     sdword index;
-    bool32   save;
-
-    save = ioRunning;
-    ioRunning = FALSE;
     for (index=0;index<numButtons;index++)
     {
         if (overlayinfo[index].inlist)
@@ -270,13 +275,57 @@ bool32 ioDisable(void)
             overlayinfo[index].inlist = FALSE;
         }
     }
-    return (save);
+}
+
+bool32 ioDisable(void)
+{
+    ioDisableCount++;
+    ioRunning = FALSE;
+    ioHideAllRegions();
+    return TRUE;
 }
 
 void ioEnable(void)
 {
-    ioRunning = TRUE;
-    ioUpdateShipTotals();
+    if (ioDisableCount > 0)
+    {
+        ioDisableCount--;
+    }
+    if (ioDisableCount == 0 && ioUserEnabled)
+    {
+        ioRunning = TRUE;
+        ioUpdateShipTotals();
+    }
+}
+
+void ioSetUserEnabled(bool32 enabled)
+{
+    ioUserEnabled = enabled ? TRUE : FALSE;
+    if (!ioUserEnabled)
+    {
+        ioRunning = FALSE;
+        ioHideAllRegions();
+    }
+    else if (ioDisableCount == 0)
+    {
+        ioRunning = TRUE;
+        ioUpdateShipTotals();
+    }
+}
+
+void ioResetDisableCount(void)
+{
+    ioDisableCount = 0;
+    if (ioUserEnabled)
+    {
+        ioRunning = TRUE;
+        ioUpdateShipTotals();
+    }
+    else
+    {
+        ioRunning = FALSE;
+        ioHideAllRegions();
+    }
 }
 
 void ioStartup(void)
@@ -312,6 +361,8 @@ void ioStartup(void)
         lookupforlist[listinfo[index].shipnum] = index;
     }
 
+    ioDisableCount = 0;
+    ioRunning = ioUserEnabled;
     fontMakeCurrent(oldfont);
 }
 

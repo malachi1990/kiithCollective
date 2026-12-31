@@ -12,6 +12,7 @@
 #include "BTG.h"
 #include "CommandLayer.h"
 #include "Debug.h"
+#include "Faction.h"
 #include "FastMath.h"
 #include "File.h"
 #include "Globals.h"
@@ -32,6 +33,7 @@
 #include "SpaceObj.h"
 #include "StatScript.h"
 #include "Teams.h"
+#include "texreg.h"
 #include "Tweak.h"
 #include "Universe.h"
 #include "UnivUpdate.h"
@@ -47,6 +49,219 @@
 
 udword nebAttributes = 0;
 sdword SongNumber = -1;
+sdword RenderStars = 1;                 // declarative per-level flag: 0 hides background stars (e.g. Karos graveyard)
+static char levelLastDirectory[256] = "";
+
+#define MAX_LIVE_ED_OBJECTS 1024
+typedef enum
+{
+    LIVE_ED_NONE = 0,
+    LIVE_ED_RESOURCE,
+    LIVE_ED_SHIP,
+    LIVE_ED_DERELICT
+} LiveEdObjectKind;
+
+typedef struct
+{
+    LiveEdObjectKind kind;
+    void *obj;
+    sdword entryIdx;
+} LiveEdObject;
+static LiveEdObject levelLiveEdObjects[MAX_LIVE_ED_OBJECTS];
+static sdword levelLiveEdObjectCount = 0;
+static bool8 levelLiveLoadedDerelict[NUM_DERELICTTYPES];
+
+void levelResetLiveObjects(void)
+{
+    levelLiveEdObjectCount = 0;
+    memset(levelLiveLoadedDerelict, 0, sizeof(levelLiveLoadedDerelict));
+}
+
+static void levelGCUnusedLiveDerelict(DerelictType dt)
+{
+    Node *n;
+    if (dt < 0 || dt >= NUM_DERELICTTYPES || !levelLiveLoadedDerelict[dt])
+    {
+        return;
+    }
+    for (n = universe.DerelictList.head; n != NULL; n = n->next)
+    {
+        Derelict *d = (Derelict *)listGetStructOfNode(n);
+        if (d != NULL && !bitTest(d->header.flags, SOF_Dead) && d->derelicttype == dt)
+        {
+            return;
+        }
+    }
+    CloseStatDerelictInfo(&derelictStaticInfos[dt]);
+    bitClear(derelictStaticInfos[dt].common.infoFlags, IF_InfoNeeded | IF_InfoLoaded);
+    levelLiveLoadedDerelict[dt] = FALSE;
+}
+
+sdword levelGetLiveObjectCount(void)
+{
+    return levelLiveEdObjectCount;
+}
+
+static bool32 levelIsObjectAliveInUniverse(LiveEdObjectKind kind, void *obj)
+{
+    Node *n;
+    if (obj == NULL) return FALSE;
+    switch (kind)
+    {
+        case LIVE_ED_RESOURCE:
+            for (n = universe.ResourceList.head; n != NULL; n = n->next)
+            {
+                if (listGetStructOfNode(n) == obj) return TRUE;
+            }
+            for (n = universe.MinorSpaceObjList.head; n != NULL; n = n->next)
+            {
+                if (listGetStructOfNode(n) == obj) return TRUE;
+            }
+            return FALSE;
+
+        case LIVE_ED_SHIP:
+            for (n = universe.ShipList.head; n != NULL; n = n->next)
+            {
+                if (listGetStructOfNode(n) == obj) return TRUE;
+            }
+            return FALSE;
+
+        case LIVE_ED_DERELICT:
+            for (n = universe.DerelictList.head; n != NULL; n = n->next)
+            {
+                if (listGetStructOfNode(n) == obj) return TRUE;
+            }
+            return FALSE;
+
+        default:
+            return FALSE;
+    }
+}
+
+static void levelTrackLiveObject(LiveEdObjectKind kind, void *obj, sdword editorEntryIdx)
+{
+    if (kind == LIVE_ED_NONE || obj == NULL || editorEntryIdx < 0 || levelLiveEdObjectCount >= MAX_LIVE_ED_OBJECTS)
+    {
+        return;
+    }
+    levelLiveEdObjects[levelLiveEdObjectCount].kind = kind;
+    levelLiveEdObjects[levelLiveEdObjectCount].obj = obj;
+    levelLiveEdObjects[levelLiveEdObjectCount].entryIdx = editorEntryIdx;
+    levelLiveEdObjectCount++;
+}
+
+static void levelTrackLiveResource(Resource *res, sdword editorEntryIdx)
+{
+    levelTrackLiveObject(LIVE_ED_RESOURCE, res, editorEntryIdx);
+}
+
+void levelClearLiveEntityTagEx(sdword editorEntryIdx, DerelictType keepDerelictType)
+{
+    sdword i, p, writeIdx = 0;
+    if (editorEntryIdx < 0)
+    {
+        return;
+    }
+    for (i = 0; i < levelLiveEdObjectCount; i++)
+    {
+        if (levelLiveEdObjects[i].entryIdx == editorEntryIdx)
+        {
+            if (levelIsObjectAliveInUniverse(levelLiveEdObjects[i].kind, levelLiveEdObjects[i].obj))
+            {
+                switch (levelLiveEdObjects[i].kind)
+                {
+                    case LIVE_ED_RESOURCE:
+                        univReallyDeleteThisResourceRightNow((Resource *)levelLiveEdObjects[i].obj);
+                        break;
+
+                    case LIVE_ED_SHIP:
+                    {
+                        Ship *ship = (Ship *)levelLiveEdObjects[i].obj;
+                        for (p = 0; p < MAX_MULTIPLAYER_PLAYERS; p++)
+                        {
+                            if (universe.players[p].PlayerMothership == ship)
+                            {
+                                universe.players[p].PlayerMothership = NULL;
+                            }
+                        }
+                        univReallyDeleteThisShipRightNow(ship);
+                        break;
+                    }
+
+                    case LIVE_ED_DERELICT:
+                    {
+                        Derelict *derelict = (Derelict *)levelLiveEdObjects[i].obj;
+                        DerelictType dt = derelict->derelicttype;
+                        univReallyDeleteThisDerelictRightNow(derelict);
+                        if (dt != keepDerelictType)
+                        {
+                            levelGCUnusedLiveDerelict(dt);
+                        }
+                        break;
+                    }
+
+                    default:
+                        break;
+                }
+            }
+        }
+        else
+        {
+            levelLiveEdObjects[writeIdx++] = levelLiveEdObjects[i];
+        }
+    }
+    levelLiveEdObjectCount = writeIdx;
+}
+
+void levelClearLiveEntityTag(sdword editorEntryIdx)
+{
+    levelClearLiveEntityTagEx(editorEntryIdx, (DerelictType)-1);
+}
+
+void levelDeleteLiveDerelictNear(const char *derelictType, const real32 pos[3])
+{
+    DerelictType dt;
+    Node *node, *next;
+    bool32 removedAny = FALSE;
+    real32 maxDistSqr = 5000.0f * 5000.0f;
+
+    if (derelictType == NULL || derelictType[0] == '\0' || pos == NULL)
+    {
+        return;
+    }
+    dt = StrToDerelictType((char *)derelictType);
+    if (dt < 0 || dt >= NUM_DERELICTTYPES)
+    {
+        return;
+    }
+    for (node = universe.DerelictList.head; node != NULL; node = next)
+    {
+        Derelict *d = (Derelict *)listGetStructOfNode(node);
+        next = node->next;
+        if (d != NULL && d->derelicttype == dt && !bitTest(d->header.flags, SOF_Dead))
+        {
+            real32 dx = d->obj.posinfo.position.x - pos[0];
+            real32 dy = d->obj.posinfo.position.y - pos[1];
+            real32 dz = d->obj.posinfo.position.z - pos[2];
+            real32 distSqr = dx * dx + dy * dy + dz * dz;
+            if (distSqr < maxDistSqr)
+            {
+                univReallyDeleteThisDerelictRightNow(d);
+                removedAny = TRUE;
+            }
+        }
+    }
+    if (removedAny)
+    {
+        univUpdateRenderList();
+        univUpdateMinorRenderList();
+    }
+}
+
+void levelClearLiveResourceTag(sdword editorEntryIdx)
+{
+    levelClearLiveEntityTag(editorEntryIdx);
+}
 
 typedef struct
 {
@@ -71,6 +286,7 @@ static void scriptSetAISphereCB     (char *directory, char *field, void *dataToF
 static void scriptSetMissionSphereCB(char *directory, char *field, void *dataToFillIn);
 static void scriptSetLightingCB     (char *directory, char *field, void *dataToFillIn);
 static void scriptSetBackgroundCB   (char *directory, char *field, void *dataToFillIn);
+static void scriptSetHazardZoneCB   (char *directory, char *field, void *dataToFillIn);
 static void scriptSetUword2CB       (char *directory, char *field, void *dataToFillIn);
 
 /*=============================================================================
@@ -113,8 +329,9 @@ scriptStructEntry MissionSphereScriptTable[] =
     { "AIPath",    scriptSetAIPathCB,    0, 0 },
     { "AIBox",     scriptSetAIBoxCB,     0, 0 },
     { "AISphere",  scriptSetAISphereCB,  0, 0 },
-    { "Resources", scriptSetResourcesCB, 0, 0 },
-    { "Derelict",  scriptSetDerelictCB,  0, 0 },
+    { "Resources",  scriptSetResourcesCB,  0, 0 },
+    { "Derelict",   scriptSetDerelictCB,   0, 0 },
+    { "HazardZone", scriptSetHazardZoneCB, 0, 0 },
 
     END_SCRIPT_STRUCT_ENTRY
 };
@@ -131,6 +348,7 @@ scriptEntry SMMissionTweaks[] =
     makeEntry(smUniverseSizeY,       scriptSetReal32CB),
     makeEntry(smUniverseSizeZ,       scriptSetReal32CB),
     makeEntry(SongNumber,            scriptSetSdwordCB),
+    makeEntry(RenderStars,           scriptSetSdwordCB),
     
     END_SCRIPT_ENTRY
 };
@@ -140,6 +358,9 @@ scriptStructEntry MissionScriptTable[] =
     { "MissionSphere", scriptSetMissionSphereCB, 0, 0 },
     { "Lighting",      scriptSetLightingCB,      0, 0 },
     { "Background",    scriptSetBackgroundCB,    0, 0 },
+    { "HazardZone",    scriptSetHazardZoneCB,    0, 0 },
+    { "Derelict",      scriptSetDerelictCB,      0, 0 },
+    { "Resources",     scriptSetResourcesCB,     0, 0 },
 
     END_SCRIPT_STRUCT_ENTRY
 };
@@ -185,7 +406,8 @@ scriptEntry MissionPreloadScriptTable[] =
 
 scriptEntry MissionPreloadScriptTablePass2[] =
 {
-    { "MissionSphere", scriptPreMissionSphereCB, NULL },
+    { "MissionSphere", scriptPreMissionSphereCB,    NULL },
+    { "Derelict",      scriptSetDerelictToBeNeeded, NULL },
 
     END_SCRIPT_ENTRY
 };
@@ -234,6 +456,7 @@ static void SetSMMissionTweaks(char *directory,char *filename)
     smZoomMin = SM_ZoomMin;
 
     SongNumber = -1;
+    RenderStars = 1;
 
     scriptSet(directory,filename,SMMissionTweaks);
 
@@ -241,30 +464,68 @@ static void SetSMMissionTweaks(char *directory,char *filename)
     smUpdateParameters();
 }
 
-static void GetResourceDistribution(ResourceDistribution *resourceDistribution,char *directory,char *name,ObjType resourceobjtype)
+static void GetResourceDistributionEx(ResourceDistribution *resourceDistribution,char *directory,char *name,ObjType resourceobjtype,bool32 allowFallback)
 {
     sdword i,j;
     uword cum;
 
     memset(resourceDistribution,0,sizeof(ResourceDistribution));
 
-    switch (resourceobjtype)
+    if (strncmp(name, "render:", 7) == 0)
     {
-        case OBJ_AsteroidType:
-            scriptSetStruct(directory,name,AsteroidDistScriptTable,(ubyte *)resourceDistribution);
-            break;
+        const char *variant = name + 7;
+        sdword idx = -1;
+        if (resourceobjtype == OBJ_AsteroidType)
+        {
+            idx = (sdword)StrToAsteroidType((char *)variant);
+            if (idx < 0 || idx >= NUM_ASTEROIDTYPES) idx = 0;
+        }
+        else if (resourceobjtype == OBJ_DustType)
+        {
+            idx = (sdword)StrToDustCloudType((char *)variant);
+            if (idx < 0 || idx >= NUM_DUSTCLOUDTYPES) idx = 0;
+        }
+        else if (resourceobjtype == OBJ_GasType)
+        {
+            idx = (sdword)StrToGasCloudType((char *)variant);
+            if (idx < 0 || idx >= NUM_GASCLOUDTYPES) idx = 0;
+        }
+        if (idx >= 0 && idx < MAXNUM_RESOURCETYPES)
+        {
+            resourceDistribution->probResources[idx][0] = 100;
+            resourceDistribution->probResources[idx][1] = 100;
+        }
+    }
+    else
+    {
+        char distFullPath[512];
+        snprintf(distFullPath, sizeof(distFullPath), "%s%s", directory ? directory : "", name ? name : "");
+        if (!fileExists(distFullPath, 0))
+        {
+            dbgMessagef("WARNING: Missing resource distribution '%s'; using fallback distribution", distFullPath);
+            allowFallback = TRUE;
+        }
+        else switch (resourceobjtype)
+        {
+            case OBJ_AsteroidType:
+                scriptSetStruct(directory,name,AsteroidDistScriptTable,(ubyte *)resourceDistribution);
+                break;
 
-        case OBJ_DustType:
-            scriptSetStruct(directory,name,DustCloudDistScriptTable,(ubyte *)resourceDistribution);
-            break;
+            case OBJ_DustType:
+                scriptSetStruct(directory,name,DustCloudDistScriptTable,(ubyte *)resourceDistribution);
+                break;
 
-        case OBJ_GasType:
-            scriptSetStruct(directory,name,GasCloudDistScriptTable,(ubyte *)resourceDistribution);
-            break;
+            case OBJ_GasType:
+                scriptSetStruct(directory,name,GasCloudDistScriptTable,(ubyte *)resourceDistribution);
+                break;
 
-        default:
-            dbgFatalf(DBG_Loc,"Unknown Object Type %d for resource type",resourceobjtype);
-            break;
+            default:
+                if (!allowFallback)
+                {
+                    dbgFatalf(DBG_Loc,"Unknown Object Type %d for resource type",resourceobjtype);
+                }
+                break;
+        }
     }
 
     for (j=0;j<2;j++)
@@ -276,10 +537,28 @@ static void GetResourceDistribution(ResourceDistribution *resourceDistribution,c
         }
         if (cum == 0)
         {
-            dbgFatalf(DBG_Loc,"\nNo distribution set for %s",ObjTypeToStr(resourceobjtype));
+            if (allowFallback)
+            {
+                sdword fallbackIdx = (resourceobjtype == OBJ_AsteroidType && NUM_ASTEROIDTYPES > 3) ? 3 : 0;
+                resourceDistribution->probResources[fallbackIdx][j] = 100;
+                for (i = 0, cum = 0; i < MAXNUM_RESOURCETYPES; i++)
+                {
+                    cum += resourceDistribution->probResources[i][j];
+                    resourceDistribution->cumResources[i][j] = cum;
+                }
+            }
+            else
+            {
+                dbgFatalf(DBG_Loc,"\nNo distribution set for %s",ObjTypeToStr(resourceobjtype));
+            }
         }
         resourceDistribution->sumTotal[j] = cum;
     }
+}
+
+static void GetResourceDistribution(ResourceDistribution *resourceDistribution,char *directory,char *name,ObjType resourceobjtype)
+{
+    GetResourceDistributionEx(resourceDistribution, directory, name, resourceobjtype, FALSE);
 }
 
 udword GetRandomResourceType(ResourceDistribution *resourceDistribution,bool32 regrowing)
@@ -381,6 +660,10 @@ bool32 AddResourceToVolumeAtPosition(struct ResourceVolume *volume,bool32 regrow
             asteroid = univAddAsteroid(asteroidtype,position);
             asteroid->obj.attributes = volume->attributes;
             asteroid->obj.attributesParam = volume->attributesParam;
+            if (volume->attributesParam > 0)
+            {
+                asteroid->resource.resourcevalue = volume->attributesParam;
+            }
             if (volume->attributes & ATTRIBUTES_Regrow)
             {
                 asteroid->resource.resourceVolume = volume;
@@ -412,6 +695,10 @@ bool32 AddResourceToVolumeAtPosition(struct ResourceVolume *volume,bool32 regrow
             dustcloud = univAddDustCloud(dusttype,position);
             dustcloud->obj.attributes = volume->attributes;
             dustcloud->obj.attributesParam = volume->attributesParam;
+            if (volume->attributesParam > 0)
+            {
+                dustcloud->resource.resourcevalue = volume->attributesParam;
+            }
             if (dustcloud->obj.attributes & ATTRIBUTES_Regrow)
             {
                 dustcloud->resource.resourceVolume = volume;
@@ -428,6 +715,10 @@ bool32 AddResourceToVolumeAtPosition(struct ResourceVolume *volume,bool32 regrow
             gascloud = univAddGasCloud(gastype,position);
             gascloud->obj.attributes = volume->attributes;
             gascloud->obj.attributesParam = volume->attributesParam;
+            if (volume->attributesParam > 0)
+            {
+                gascloud->resource.resourcevalue = volume->attributesParam;
+            }
             if (gascloud->obj.attributes & ATTRIBUTES_Regrow)
             {
                 gascloud->resource.resourceVolume = volume;
@@ -636,7 +927,7 @@ static void scriptSetResourcesCB(char *directory,char *field,void *dataToFillIn)
 
     resourceobjtype = StrToObjType(resourcetypestr);
 
-    if (!missionman)
+    if (!missionman && missionSphereInfo != NULL)
     {
         matMakeRotAboutZ(&rotaboutz,(real32)cos(missionSphereInfo->sphererotz),(real32)sin(missionSphereInfo->sphererotz));
 
@@ -768,7 +1059,7 @@ static void scriptSetDerelictCB(char *directory,char *field,void *dataToFillIn)
         dbgFatalf(DBG_Loc,"Bad derelict type in %s",field);
     }
 
-    if (!missionman)
+    if (!missionman && missionSphereInfo != NULL)
     {
         matMakeRotAboutZ(&rotaboutz,(real32)cos(missionSphereInfo->sphererotz),(real32)sin(missionSphereInfo->sphererotz));
 
@@ -823,44 +1114,28 @@ static void scriptSetDerelictCB(char *directory,char *field,void *dataToFillIn)
         dbgAssertOrIgnore(colorScheme >= 0 && colorScheme < MAX_MULTIPLAYER_PLAYERS);
         derelict->colorScheme = colorScheme;
     }
+    //parse optional per-instance scale for worldRender planets: scale(<float>)
+    if (derelict->staticinfo != NULL && derelict->staticinfo->worldRender)
+    {
+        const char *scaleTok = strstr(field, "scale(");
+        if (scaleTok != NULL)
+        {
+            real32 parsedScale = 1.0f;
+            if (sscanf(scaleTok, "scale(%f)", &parsedScale) == 1 && parsedScale > 0.0f)
+            {
+                if (parsedScale < 0.05f) parsedScale = 0.05f;
+                if (parsedScale > 20.0f) parsedScale = 20.0f;
+                derelict->renderScale = parsedScale;
+            }
+        }
+    }
 }
 
 static char llMiscDelimiters[] = "|?,";
 
 ShipType GetAppropriateShipTypeForRace(ShipType request,ShipRace shiprace)
 {
-    ShipType shiptype = request;
-
-    dbgAssertOrIgnore((shiprace == R1) || (shiprace == R2));
-
-    if ((RacesAllowedForGivenShip[shiptype] & RaceToRaceBits(shiprace)) == 0)
-    {
-        // this race/shiptype isn't allowed so substitute:
-        switch (shiptype)
-        {
-            case CloakedFighter:
-                shiptype = DefenseFighter;
-                break;
-
-            case DefenseFighter:
-                shiptype = CloakedFighter;
-                break;
-
-            case DDDFrigate:
-                shiptype = DFGFrigate;
-                break;
-
-            case DFGFrigate:
-                shiptype = DDDFrigate;
-                break;
-                
-            default:
-                break;
-        }
-        dbgAssertOrIgnore(RacesAllowedForGivenShip[shiptype] & RaceToRaceBits(shiprace));
-    }
-
-    return shiptype;
+    return factionResolveEquivalentShip(request, shiprace);
 }
 
 #define SetShipColorScheme(cs)                      \
@@ -1043,14 +1318,14 @@ static void scriptSetShipsCB(char *directory,char *field,void *dataToFillIn)
     }
 
     shiprace = StrToShipRace(racestr);
-    if (!((shiprace >= 0) && (shiprace < NUM_RACES)))
+    if (!((shiprace >= 0) && (shiprace < factionGetCount())))
     {
         dbgFatalf(DBG_Loc,"Bad shiprace in %s",field);
     }
     dbgAssertOrIgnore(shiprace != -1);
 
     shiptype = StrToShipType(shiptypestr);
-    if (!((shiptype >= 0) && (shiptype < TOTAL_NUM_SHIPS)))
+    if (!((shiptype >= 0) && (shiptype < shipRegistryGetCount())))
     {
         dbgFatalf(DBG_Loc,"Bad shiptype in %s",field);
     }
@@ -1086,9 +1361,19 @@ static void scriptSetShipsCB(char *directory,char *field,void *dataToFillIn)
 
     if ((missionman) && ((shiprace == R1) || (shiprace == R2)))
     {
-        if ((player->race != shiprace) && ((player->race == R1) || (player->race == R2)))
+        const FactionDef *pfd = factionGetById(player->race);
+        if ((player->race != shiprace) && ((player->race == R1) || (player->race == R2) || (pfd != NULL && (pfd->playable_in_skirmish || pfd->playable_in_campaign))))
         {
             // override shiprace and shiptype based on player's race:
+            shiprace = player->race;
+            shiptype = GetAppropriateShipTypeForRace(shiptype,shiprace);
+        }
+    }
+    else if ((!missionman) && (teamp == NULL) && (player->race != shiprace) && (player->race != R1) && (player->race != R2) && ((shiprace == R1) || (shiprace == R2)))
+    {
+        const FactionDef *pfd = factionGetById(player->race);
+        if (pfd != NULL && pfd->playable_in_skirmish)
+        {
             shiprace = player->race;
             shiptype = GetAppropriateShipTypeForRace(shiptype,shiprace);
         }
@@ -1133,6 +1418,20 @@ static void scriptSetShipsCB(char *directory,char *field,void *dataToFillIn)
         teamp->kasOrigShipsType = shiptype;
     }
 
+    {
+        ShipStaticInfo *testStatic = GetShipStaticInfoSafe(shiptype, shiprace);
+        if (testStatic == NULL || !bitTest(testStatic->common.infoFlags, IF_InfoLoaded) ||
+            testStatic->common.LOD == NULL)
+        {
+            dbgMessagef("WARNING: Skipping unloaded ship %s/%s in %s (static=%p loaded=%d lod=%p)",
+                        ShipRaceToStr(shiprace), ShipTypeToStr(shiptype), directory ? directory : "",
+                        (void *)testStatic,
+                        testStatic ? (int)bitTest(testStatic->common.infoFlags, IF_InfoLoaded) : 0,
+                        testStatic ? (void *)testStatic->common.LOD : NULL);
+            return;
+        }
+    }
+
     if (numShips == 1)
     {
         if (!missionman)
@@ -1151,8 +1450,6 @@ static void scriptSetShipsCB(char *directory,char *field,void *dataToFillIn)
         {
             sdword slab = 0;
             real32 roll = 0.0f;
-            ShipStaticInfo *testStatic = GetShipStaticInfo(shiptype,shiprace);
-            dbgAssertOrIgnore(bitTest(testStatic->common.infoFlags, IF_InfoLoaded)); // we want it to crash if ship not loaded
             {
                 //if info for this ship isn't loaded, we'll skip trying to add it
                 for (slab=0;slab<8;slab++,roll+=(TWOPI/8))
@@ -1181,8 +1478,6 @@ static void scriptSetShipsCB(char *directory,char *field,void *dataToFillIn)
         else
         {
             {
-                ShipStaticInfo *testStatic = GetShipStaticInfo(shiptype,shiprace);
-                dbgAssertOrIgnore(bitTest(testStatic->common.infoFlags, IF_InfoLoaded)); // we want it to crash if ship not loaded
                 {
                     ship = univAddShip(shiptype,shiprace,&rotatedposition,player,0);
                     gameStatsAddShip(ship,player->playerIndex);
@@ -1604,20 +1899,30 @@ static void scriptSetMissionSphereCB(char *directory,char *field,void *dataToFil
                                                   &sphererotz,contents,&startingResourceUnits);
     }
 
-    dbgAssertOrIgnore(playerNumber < numPlayers);
+    if (playerNumber >= numPlayers)
+    {
+        dbgMessagef("WARNING: Skipping MissionSphere for player %d (numPlayers=%d) in %s",
+                    playerNumber, (int)numPlayers, directory ? directory : "");
+        return;
+    }
     shiprace = StrToShipRace(raceName);
 
     if ((playerNumber >= 0) && (!(tutorial==TUTORIAL_ONLY)))
     {
-        if (!((shiprace >= 0) && (shiprace < NUM_RACES)))
+        if (!((shiprace >= 0) && (shiprace < factionGetCount())))
         {
             dbgFatalf(DBG_Loc,"Bad shiprace in %s",field);
         }
         if (!missionman)
         {
-            if (shiprace != universe.players[playerNumber].race)
+            ShipRace targetRace = universe.players[playerNumber].race;
+            if (shiprace != targetRace)
             {
-                return;     // ignore, until we find correct race for player
+                const FactionDef *pfd = factionGetById(targetRace);
+                if (targetRace == R1 || targetRace == R2 || pfd == NULL || shiprace != pfd->fallback_asset_race)
+                {
+                    return;     // ignore, until we find correct race for player
+                }
             }
         }
         else
@@ -1667,7 +1972,26 @@ static void scriptSetMissionSphereCB(char *directory,char *field,void *dataToFil
         missionSphereInfo.playerNumber = MAX_MULTIPLAYER_PLAYERS;       // misc player for autoguns, etc.
     }
 
-    scriptSetStruct(directory,contents,MissionSphereScriptTable,(ubyte *)&missionSphereInfo);
+    {
+        char fullMsPath[512];
+        bool32 exists;
+        udword beforeCount = universe.SpaceObjList.num;
+        snprintf(fullMsPath, sizeof(fullMsPath), "%s%s", directory ? directory : "", contents);
+        exists = fileExists(fullMsPath, 0);
+        if (exists)
+        {
+            scriptSetStruct(directory,contents,MissionSphereScriptTable,(ubyte *)&missionSphereInfo);
+        }
+        else
+        {
+            dbgMessagef("WARNING: Missing missphere file '%s'", fullMsPath);
+        }
+        if (playerNumber < 0)
+        {
+            dbgMessagef("MissionSphere -1: path=%s exists=%d SpaceObj %u -> %u",
+                        fullMsPath, (int)exists, (unsigned)beforeCount, (unsigned)universe.SpaceObjList.num);
+        }
+    }
 
     if ((playerNumber >= 0) && (playerNumber < universe.numPlayers))
     {
@@ -1713,7 +2037,12 @@ static void scriptPreMissionSphereCB(char *directory,char *field,void *dataToFil
                                                   &sphererotz,contents,&startingResourceUnits);
     }
 
-    dbgAssertOrIgnore(playerNumber < numPlayers);
+    if (playerNumber >= numPlayers)
+    {
+        dbgMessagef("WARNING: Skipping preload MissionSphere for player %d (numPlayers=%d) in %s",
+                    playerNumber, (int)numPlayers, directory ? directory : "");
+        return;
+    }
     shiprace = StrToShipRace(raceName);
 
     if ((singlePlayerGame) && (!(tutorial==TUTORIAL_ONLY)))
@@ -1735,7 +2064,18 @@ static void scriptPreMissionSphereCB(char *directory,char *field,void *dataToFil
         missionSphereInfo.sphererotz = DEG_TO_RAD(sphererotz);
     }
 
-    scriptSetStruct(directory,contents,MissionPreloadMissphereTable,(ubyte *)&missionSphereInfo);
+    {
+        char fullMsPath[512];
+        snprintf(fullMsPath, sizeof(fullMsPath), "%s%s", directory ? directory : "", contents);
+        if (fileExists(fullMsPath, 0))
+        {
+            scriptSetStruct(directory,contents,MissionPreloadMissphereTable,(ubyte *)&missionSphereInfo);
+        }
+        else
+        {
+            dbgMessagef("WARNING: Missing missphere file '%s'", fullMsPath);
+        }
+    }
 
     if (singlePlayerGame)
     {
@@ -2097,14 +2437,14 @@ static void scriptSetShipsToBeNeeded(char *directory,char *field,void *dataToFil
     rot = DEG_TO_RAD(rot);
 
     shiprace = StrToShipRace(racestr);
-    if (!((shiprace >= 0) && (shiprace < NUM_RACES)))
+    if (!((shiprace >= 0) && (shiprace < factionGetCount())))
     {
         dbgFatalf(DBG_Loc,"Bad shiprace in %s",field);
     }
     dbgAssertOrIgnore(shiprace != -1);
 
     shiptype = StrToShipType(shiptypestr);
-    if (!((shiptype >= 0) && (shiptype < TOTAL_NUM_SHIPS)))
+    if (!((shiptype >= 0) && (shiptype < shipRegistryGetCount())))
     {
         dbgFatalf(DBG_Loc,"Bad shiptype in %s",field);
     }
@@ -2113,11 +2453,11 @@ static void scriptSetShipsToBeNeeded(char *directory,char *field,void *dataToFil
     if (singlePlayerGame)
     {
         if (shiptype != CryoTray)       // cryo trays are always "ours"
-        if (universe.players[0].race == R2)
+        if (universe.players[0].race != R1)
         {
             if ((shiprace == R1) || (shiprace == R2))
             {
-                shiprace = (shiprace == R1) ? R2 : R1;
+                shiprace = (shiprace == R1) ? universe.players[0].race : R1;
                 shiptype = GetAppropriateShipTypeForRace(shiptype,shiprace);
             }
         }
@@ -2198,6 +2538,11 @@ void levelPreInit(char *directory,char *pickedMission)
     bool8 teamCol[MAX_MULTIPLAYER_PLAYERS];
 
     missionman = isLevelMissionManGenerated(directory,pickedMission);
+    levelResetLiveObjects();
+    if (directory != NULL)
+    {
+        snprintf(levelLastDirectory, sizeof(levelLastDirectory), "%s", directory);
+    }
 
     memcpy(playerSchemes, teColorSchemes, sizeof(playerSchemes));
     //...set everything to be loaded this mission (the level file will manually exclude ships)
@@ -2326,6 +2671,11 @@ void levelInit(char *directory,char *pickedMission)
     dbgAssertOrIgnore(curPlayer < numPlayers);
 
     missionman = isLevelMissionManGenerated(directory,pickedMission);
+    levelResetLiveObjects();
+    if (directory != NULL)
+    {
+        snprintf(levelLastDirectory, sizeof(levelLastDirectory), "%s", directory);
+    }
 
     for (i=0;i<TOTAL_NUM_SHIPS;i++)
     {
@@ -2435,5 +2785,528 @@ next:
     }
 
     return FALSE;
+}
+
+#define MAX_HAZARD_ZONES 32
+
+typedef struct
+{
+    char label[48];
+    vector position;
+    real32 radius;
+    real32 dps;
+    real32 interval;
+    real32 timer;
+    bool32 shieldedByDust;
+} RuntimeHazardZone;
+
+static RuntimeHazardZone g_hazardZones[MAX_HAZARD_ZONES];
+static sdword g_numHazardZones = 0;
+
+void hazardZonesReset(void)
+{
+    g_numHazardZones = 0;
+}
+
+void hazardZoneAdd(const char *label, const vector *pos, real32 radius, real32 dps, real32 interval, bool32 shieldedByDust)
+{
+    RuntimeHazardZone *hz;
+    if (g_numHazardZones >= MAX_HAZARD_ZONES || pos == NULL)
+    {
+        return;
+    }
+    hz = &g_hazardZones[g_numHazardZones++];
+    snprintf(hz->label, sizeof(hz->label), "%s", (label != NULL) ? label : "Hazard");
+    hz->position = *pos;
+    hz->radius = (radius > 0.0f) ? radius : 1000.0f;
+    hz->dps = dps;
+    hz->interval = (interval > 0.05f) ? interval : 1.0f;
+    hz->timer = 0.0f;
+    hz->shieldedByDust = shieldedByDust;
+}
+
+static bool32 hzIsShipShieldedByDust(const Ship *ship)
+{
+    Node *resNode;
+    for (resNode = universe.ResourceList.head; resNode != NULL; resNode = resNode->next)
+    {
+        Resource *res = (Resource *)listGetStructOfNode(resNode);
+        if (res != NULL && res->header.objtype == OBJ_DustType)
+        {
+            real32 dustR = (res->obj.staticinfo != NULL && res->obj.staticinfo->staticCollInfo.diagonallength > 0.0f)
+                ? res->obj.staticinfo->staticCollInfo.diagonallength * 0.5f
+                : 500.0f;
+            real32 dx = ship->obj.posinfo.position.x - res->obj.posinfo.position.x;
+            real32 dy = ship->obj.posinfo.position.y - res->obj.posinfo.position.y;
+            real32 dz = ship->obj.posinfo.position.z - res->obj.posinfo.position.z;
+            if ((dx * dx + dy * dy + dz * dz) <= (dustR * dustR))
+            {
+                return TRUE;
+            }
+        }
+    }
+    return FALSE;
+}
+
+void hazardZonesUpdate(real32 dt)
+{
+    sdword i;
+    if (g_numHazardZones <= 0 || dt <= 0.0f)
+    {
+        return;
+    }
+    for (i = 0; i < g_numHazardZones; i++)
+    {
+        RuntimeHazardZone *hz = &g_hazardZones[i];
+        hz->timer += dt;
+        if (hz->timer >= hz->interval)
+        {
+            real32 dmg = hz->dps * hz->interval;
+            real32 r2 = hz->radius * hz->radius;
+            Node *shipNode = universe.ShipList.head;
+            hz->timer -= hz->interval;
+            while (shipNode != NULL)
+            {
+                Ship *ship = (Ship *)listGetStructOfNode(shipNode);
+                shipNode = shipNode->next;
+                if (ship != NULL && ship->shiptype != Mothership)
+                {
+                    real32 dx = ship->obj.posinfo.position.x - hz->position.x;
+                    real32 dy = ship->obj.posinfo.position.y - hz->position.y;
+                    real32 dz = ship->obj.posinfo.position.z - hz->position.z;
+                    if ((dx * dx + dy * dy + dz * dz) <= r2)
+                    {
+                        if (!hz->shieldedByDust || !hzIsShipShieldedByDust(ship))
+                        {
+                            ApplyDamageToTarget((struct SpaceObjRotImpTarg *)ship, dmg, 0, 0, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void scriptSetHazardZoneCB(char *directory, char *field, void *dataToFillIn)
+{
+    char label[48] = "Hazard";
+    vector pos = {0.0f, 0.0f, 0.0f};
+    real32 radius = 5000.0f;
+    real32 dps = 15.0f;
+    real32 interval = 1.0f;
+    sdword shielded = 0;
+    (void)directory;
+    (void)dataToFillIn;
+
+    RemoveCommasFromString(field);
+    if (sscanf(field, "%47s %f %f %f %f %f %f %d",
+               label, &pos.x, &pos.y, &pos.z, &radius, &dps, &interval, &shielded) >= 5)
+    {
+        hazardZoneAdd(label, &pos, radius, dps, interval, (shielded != 0) ? TRUE : FALSE);
+    }
+}
+
+void levelSpawnResourceLive(sdword editorEntryIdx,
+                            const char *objType, const real32 xyz[3],
+                            const char *layout, const char *distFile,
+                            sdword count, real32 radius, sdword resourceValue)
+{
+    ObjType resourceobjtype;
+    const char *defaultRender = "render:Asteroid3";
+    const char *distName;
+    ResourceVolume *resourceVolume;
+    bool32 loadedAny = FALSE;
+    Node *prevTail;
+    Node *prevMinorTail;
+    sdword i;
+
+    if (objType == NULL || objType[0] == '\0' || xyz == NULL)
+    {
+        return;
+    }
+
+    if (editorEntryIdx >= 0)
+    {
+        levelClearLiveResourceTag(editorEntryIdx);
+    }
+
+    resourceobjtype = StrToObjType((char *)objType);
+    if (resourceobjtype == OBJ_NebulaType || (layout != NULL && strcmp(layout, "Nebula") == 0))
+    {
+        vector pos;
+        vector dim;
+        NebulaType nt;
+        pos.x = xyz[0];
+        pos.y = xyz[1];
+        pos.z = xyz[2];
+        dim.x = (radius > 0.0f) ? radius : 1000.0f;
+        dim.y = dim.x;
+        dim.z = dim.x;
+        for (nt = 0; nt < NUM_NEBULATYPES; nt++)
+        {
+            if (!bitTest(nebulaStaticInfos[nt].common.infoFlags, IF_InfoLoaded))
+            {
+                bitSet(nebulaStaticInfos[nt].common.infoFlags, IF_InfoNeeded);
+                InitStatNebulaInfo(&nebulaStaticInfos[nt], nt);
+                bitSet(nebulaStaticInfos[nt].common.infoFlags, IF_InfoLoaded);
+                loadedAny = TRUE;
+            }
+        }
+        if (loadedAny)
+        {
+            trRegistryRefresh();
+        }
+        prevTail = universe.ResourceList.tail;
+        nebGo(&pos, &dim, 10000, (count > 0) ? (udword)count : 1);
+        if (editorEntryIdx >= 0)
+        {
+            Node *n = (prevTail != NULL) ? prevTail->next : universe.ResourceList.head;
+            while (n != NULL)
+            {
+                levelTrackLiveResource((Resource *)listGetStructOfNode(n), editorEntryIdx);
+                n = n->next;
+            }
+        }
+        univUpdateRenderList();
+        univUpdateMinorRenderList();
+        return;
+    }
+
+    if (resourceobjtype == OBJ_DustType)
+    {
+        defaultRender = "render:DustCloud0";
+    }
+    else if (resourceobjtype == OBJ_GasType)
+    {
+        defaultRender = "render:GasCloud0";
+    }
+    else if (resourceobjtype != OBJ_AsteroidType)
+    {
+        return;
+    }
+
+    char distDir[256];
+    snprintf(distDir, sizeof(distDir), "%s", levelLastDirectory);
+    distName = (distFile != NULL && distFile[0] != '\0') ? distFile : defaultRender;
+    if (strncmp(distName, "render:", 7) != 0)
+    {
+        char fullDist[512];
+        snprintf(fullDist, sizeof(fullDist), "%s%s", levelLastDirectory, distName);
+        if (!fileExists(fullDist, 0))
+        {
+            if (fileExists((char *)distName, 0))
+            {
+                distDir[0] = '\0';
+            }
+            else
+            {
+                distName = defaultRender;
+            }
+        }
+    }
+
+    resourceVolume = memAlloc(sizeof(ResourceVolume), "LiveResVol", NonVolatile);
+    memset(resourceVolume, 0, sizeof(ResourceVolume));
+    resourceVolume->centre.x = xyz[0];
+    resourceVolume->centre.y = xyz[1];
+    resourceVolume->centre.z = xyz[2];
+    resourceVolume->radius = (count <= 1) ? 0.0f : ((radius > 0.0f) ? radius : 100.0f);
+    resourceVolume->length = resourceVolume->radius;
+    resourceVolume->number = (count > 0) ? (udword)count : 1;
+    resourceVolume->actualnumber = resourceVolume->number;
+    resourceVolume->attributes = 0;
+    resourceVolume->attributesParam = (resourceValue > 0 && resourceValue <= SWORD_Max) ? (sword)resourceValue : 0;
+    resourceVolume->resourceObjType = resourceobjtype;
+
+    GetResourceDistributionEx(&resourceVolume->resourceDistribution, distDir, (char *)distName, resourceobjtype, TRUE);
+
+    for (i = 0; i < MAXNUM_RESOURCETYPES; i++)
+    {
+        if (resourceVolume->resourceDistribution.probResources[i][0] == 0 &&
+            resourceVolume->resourceDistribution.probResources[i][1] == 0)
+        {
+            continue;
+        }
+        if (resourceobjtype == OBJ_AsteroidType && i < NUM_ASTEROIDTYPES)
+        {
+            if (!bitTest(asteroidStaticInfos[i].common.infoFlags, IF_InfoLoaded))
+            {
+                bitSet(asteroidStaticInfos[i].common.infoFlags, IF_InfoNeeded);
+                InitStatAsteroidInfo(&asteroidStaticInfos[i], (AsteroidType)i);
+                bitSet(asteroidStaticInfos[i].common.infoFlags, IF_InfoLoaded);
+                loadedAny = TRUE;
+            }
+        }
+        else if (resourceobjtype == OBJ_DustType && i < NUM_DUSTCLOUDTYPES)
+        {
+            if (!bitTest(dustcloudStaticInfos[i].common.infoFlags, IF_InfoLoaded))
+            {
+                bitSet(dustcloudStaticInfos[i].common.infoFlags, IF_InfoNeeded);
+                InitStatDustCloudInfo(&dustcloudStaticInfos[i], (DustCloudType)i);
+                bitSet(dustcloudStaticInfos[i].common.infoFlags, IF_InfoLoaded);
+                loadedAny = TRUE;
+            }
+        }
+        else if (resourceobjtype == OBJ_GasType && i < NUM_GASCLOUDTYPES)
+        {
+            if (!bitTest(gascloudStaticInfos[i].common.infoFlags, IF_InfoLoaded))
+            {
+                bitSet(gascloudStaticInfos[i].common.infoFlags, IF_InfoNeeded);
+                InitStatGasCloudInfo(&gascloudStaticInfos[i], (GasCloudType)i);
+                bitSet(gascloudStaticInfos[i].common.infoFlags, IF_InfoLoaded);
+                loadedAny = TRUE;
+            }
+        }
+    }
+
+    if (loadedAny)
+    {
+        trRegistryRefresh();
+    }
+
+    prevTail = universe.ResourceList.tail;
+    prevMinorTail = universe.MinorSpaceObjList.tail;
+    if (layout != NULL && strcmp(layout, "Cylinder") == 0)
+    {
+        resourceVolume->resourceVolumeType = ResourceCylinderType;
+        AddCylinder(resourceVolume);
+    }
+    else if (layout != NULL && strcmp(layout, "Rectangle") == 0)
+    {
+        resourceVolume->resourceVolumeType = ResourceRectangleType;
+        AddRectangle(resourceVolume);
+    }
+    else
+    {
+        resourceVolume->resourceVolumeType = ResourceSphereType;
+        AddSphere(resourceVolume);
+    }
+
+    {
+        Node *n = (prevTail != NULL) ? prevTail->next : universe.ResourceList.head;
+        while (n != NULL)
+        {
+            Resource *res = (Resource *)listGetStructOfNode(n);
+            if (res != NULL)
+            {
+                if (resourceValue > 0)
+                {
+                    res->resourcevalue = resourceValue;
+                }
+                levelTrackLiveResource(res, editorEntryIdx);
+            }
+            n = n->next;
+        }
+    }
+    if (editorEntryIdx >= 0)
+    {
+        Node *n = (prevMinorTail != NULL) ? prevMinorTail->next : universe.MinorSpaceObjList.head;
+        while (n != NULL)
+        {
+            Resource *res = (Resource *)listGetStructOfNode(n);
+            if (res != NULL && res->header.objtype == OBJ_AsteroidType)
+            {
+                levelTrackLiveResource(res, editorEntryIdx);
+            }
+            n = n->next;
+        }
+    }
+
+    univUpdateRenderList();
+    univUpdateMinorRenderList();
+}
+
+void levelSpawnShipLive(sdword editorEntryIdx,
+                        const char *race, const char *shipType,
+                        const real32 xyz[3], real32 rotDeg, sdword count)
+{
+    ShipType st;
+    ShipRace sr;
+    ShipStaticInfo *sinfo;
+    Player *player;
+    sdword i, numToSpawn;
+    real32 yawRad;
+    bool32 loadedAny = FALSE;
+
+    if (shipType == NULL || shipType[0] == '\0' || xyz == NULL)
+    {
+        return;
+    }
+
+    if (editorEntryIdx >= 0)
+    {
+        levelClearLiveEntityTag(editorEntryIdx);
+    }
+
+    st = StrToShipType((char *)shipType);
+    if (st < 0 || st >= TOTAL_NUM_SHIPS)
+    {
+        return;
+    }
+
+    sr = (race != NULL && race[0] != '\0') ? StrToShipRace((char *)race) : R1;
+    if (sr < 0 || sr >= NUM_RACES)
+    {
+        sr = R1;
+    }
+
+    sinfo = GetShipStaticInfoSlot(st, sr);
+    if (sinfo == NULL)
+    {
+        const FactionDef *fd = factionGetById(sr);
+        if (fd != NULL && fd->fallback_asset_race < NUM_RACES)
+        {
+            sr = fd->fallback_asset_race;
+            sinfo = GetShipStaticInfoSlot(st, sr);
+        }
+    }
+    if (sinfo == NULL)
+    {
+        return;
+    }
+
+    player = (universe.curPlayerPtr != NULL) ? universe.curPlayerPtr : &universe.players[0];
+    {
+        bool32 addedTeamColor = FALSE;
+        if (player->playerIndex < MAX_MULTIPLAYER_PLAYERS &&
+            !sinfo->shipOrDerelict.teamColor[player->playerIndex])
+        {
+            sinfo->shipOrDerelict.teamColor[player->playerIndex] = TRUE;
+            addedTeamColor = TRUE;
+        }
+
+        if (!bitTest(sinfo->common.infoFlags, IF_InfoLoaded))
+        {
+            SetInfoNeededForShipAndRelatedStaticInfo(st, sr, TRUE);
+            bitSet(sinfo->common.infoFlags, IF_InfoNeeded);
+            InitStatShipInfo(sinfo, st, sr);
+            if (sinfo->common.LOD == NULL)
+            {
+                dbgWarningf(DBG_Loc, "levelSpawnShipLive: missing LOD/asset for %s/%s",
+                            ShipRaceToStr(sr), ShipTypeToStr(st));
+                return;
+            }
+            InitStatShipInfoPost(sinfo);
+            bitSet(sinfo->common.infoFlags, IF_InfoLoaded);
+            loadedAny = TRUE;
+        }
+        else if (addedTeamColor && sinfo->common.LOD != NULL)
+        {
+            lodAllMeshesRecolorize(sinfo->common.LOD);
+            loadedAny = TRUE;
+        }
+    }
+    if (sinfo->common.LOD == NULL)
+    {
+        return;
+    }
+    if (loadedAny)
+    {
+        trRegistryRefresh();
+    }
+
+    numToSpawn = count;
+    if (numToSpawn < 1) numToSpawn = 1;
+    if (numToSpawn > 64) numToSpawn = 64;
+    yawRad = DEG_TO_RAD(rotDeg);
+
+    for (i = 0; i < numToSpawn; i++)
+    {
+        vector pos;
+        Ship *ship;
+        pos.x = xyz[0];
+        pos.y = xyz[1];
+        pos.z = xyz[2];
+        if (numToSpawn > 1)
+        {
+            real32 spacing = (sinfo->common.staticCollInfo.approxcollspheresize > 1.0f)
+                                 ? sinfo->common.staticCollInfo.approxcollspheresize * 2.5f
+                                 : 150.0f;
+            pos.x += (real32)(i - (numToSpawn - 1) * 0.5f) * spacing;
+        }
+        ship = univAddShip(st, sr, &pos, player, 0);
+        if (ship != NULL)
+        {
+            univRotateObjYaw((SpaceObjRot *)ship, yawRad);
+            if (editorEntryIdx >= 0)
+            {
+                levelTrackLiveObject(LIVE_ED_SHIP, ship, editorEntryIdx);
+            }
+        }
+    }
+
+    univUpdateRenderList();
+    univUpdateMinorRenderList();
+}
+
+void levelSpawnDerelictLive(sdword editorEntryIdx,
+                            const char *derelictType, const real32 xyz[3],
+                            real32 roty, real32 rotz, real32 scale)
+{
+    DerelictType dt;
+    Derelict *derelict;
+    vector pos;
+
+    if (derelictType == NULL || derelictType[0] == '\0' || xyz == NULL)
+    {
+        return;
+    }
+
+    dt = StrToDerelictType((char *)derelictType);
+    if (dt < 0 || dt >= NUM_DERELICTTYPES)
+    {
+        if (editorEntryIdx >= 0)
+        {
+            levelClearLiveEntityTag(editorEntryIdx);
+        }
+        return;
+    }
+
+    if (editorEntryIdx >= 0)
+    {
+        levelClearLiveEntityTagEx(editorEntryIdx, dt);
+        levelDeleteLiveDerelictNear(derelictType, xyz);
+    }
+
+    if (!bitTest(derelictStaticInfos[dt].common.infoFlags, IF_InfoLoaded))
+    {
+        bitSet(derelictStaticInfos[dt].common.infoFlags, IF_InfoNeeded);
+        InitStatDerelictInfo(&derelictStaticInfos[dt], dt);
+        bitSet(derelictStaticInfos[dt].common.infoFlags, IF_InfoLoaded);
+        levelLiveLoadedDerelict[dt] = TRUE;
+        if (derelictStaticInfos[dt].common.LOD == NULL)
+        {
+            return;
+        }
+        trRegistryRefresh();
+    }
+    if (derelictStaticInfos[dt].common.LOD == NULL)
+    {
+        return;
+    }
+
+    pos.x = xyz[0];
+    pos.y = xyz[1];
+    pos.z = xyz[2];
+    derelict = univAddDerelict(dt, &pos);
+    if (derelict != NULL)
+    {
+        if (derelict->staticinfo != NULL && derelict->staticinfo->worldRender && scale > 0.0f)
+        {
+            real32 clamped = scale;
+            if (clamped < 0.05f) clamped = 0.05f;
+            if (clamped > 20.0f) clamped = 20.0f;
+            derelict->renderScale = clamped;
+        }
+        univRotateObjPitch((SpaceObjRot *)derelict, -DEG_TO_RAD(roty));
+        univRotateObjYaw((SpaceObjRot *)derelict, DEG_TO_RAD(rotz));
+        if (editorEntryIdx >= 0)
+        {
+            levelTrackLiveObject(LIVE_ED_DERELICT, derelict, editorEntryIdx);
+        }
+    }
+
+    univUpdateRenderList();
+    univUpdateMinorRenderList();
 }
 

@@ -1256,7 +1256,7 @@ void cloudRenderSystem(void* mesh, cloudSystem* system, sdword lod)
 {
     GLfloat radius;
     vector origin = {0.0f, 0.0f, 0.0f};
-    color cloudColor = system->cloudColor;
+    color cloudColor;
     udword i;
     bool32 fogOn;
     extern vector g_RndPosition;
@@ -1265,6 +1265,8 @@ void cloudRenderSystem(void* mesh, cloudSystem* system, sdword lod)
     {
         return;
     }
+
+    cloudColor = system->cloudColor;
 
     fogOn = glIsEnabled(GL_FOG);
     if (fogOn) glDisable(GL_FOG);

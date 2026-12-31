@@ -63,3 +63,23 @@ windows/bin/*
 windows/build/*
 *.c.d
 *.c.o
+
+# IDE files
+.idea/
+
+# Original Relic game assets (user-supplied; do not commit)
+GameData/Homeworld.big
+GameData/homeworld.big
+GameData/HW_Comp.vce
+GameData/HW_Music.wxd
+GameData/Movies/
+GameData/AutoLock.txt
+
+# Staged custom assets (copied from CustomAssets/ during build)
+GameData/Derelicts/
+
+# Local planning documents
+data-driven-elements.md
+multi-faction-plans.md
+refactor.md
+Skirmish-raids.md

@@ -25,6 +25,7 @@
 #include "CommandWrap.h"
 #include "ConsMgr.h"
 #include "Debug.h"
+#include "editorui.h"
 #include "ETG.h"
 #include "FastMath.h"
 #include "FlightMan.h"
@@ -1880,6 +1881,11 @@ processEscapeKey:
                 tutGameMessage("KB_SelectCancel");
                 selSelected.numShips = 0;
                 ioUpdateShipTotals();
+            }
+            else if (editorUiIsSessionActive())
+            {
+                soundEvent(NULL, UI_Click);
+                editorUiOpenMainMenu();
             }
             else
             {

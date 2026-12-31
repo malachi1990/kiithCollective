@@ -89,6 +89,7 @@ void soundEventStopSFX(real32 fadetime);
 /* speech functions */
 void soundEventDebugPrint(char const *function_name, sdword event);
 void speechEventUpdate(void);			/* Update function so that speech continues to stream */
+bool32 speechEventIsActive(void);		/* TRUE while any speech stream is playing or queued */
 bool32 speechEventAttack(void);
 void speechEventUnderAttack(Ship *target);
 

@@ -34,6 +34,13 @@
 /*=============================================================================
     Type definitions:
 =============================================================================*/
+#ifndef ITEM_CLASS
+#define ITEM_CLASS          0
+#endif
+#ifndef ITEM_SHIP
+#define ITEM_SHIP           1
+#endif
+
 //structure for a ship under construction
 typedef struct
 {

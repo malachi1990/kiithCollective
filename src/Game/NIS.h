@@ -513,6 +513,7 @@ void nisTaskPauseOrResume(void);
 void nisObjectDied(SpaceObj *obj);
 
 void nisScissorBarsReset(void);
+void nisReset(void);
 
 #if NIS_TEST
 void nisTest(vector *position, matrix *mat);

@@ -26,6 +26,8 @@
 #include "CommandLayer.h"
 #include "ConsMgr.h"
 #include "Debug.h"
+#include "EngineAPI.h"
+#include "editorui.h"
 #include "Demo.h"
 #include "FEReg.h"
 #include "File.h"
@@ -609,8 +611,58 @@ bool32 syncDumpInit(char *string1)
 #define entryFnParamHidden(command, func, help)        {COF_NextToken, command, func, NULL, 0, help}
 #define entryFVParamHidden(command, func, var, help)   {COF_NextToken, command, func, &var, value, help}
 #define entryComment(comment)               {COF_Visible, comment, NULL, NULL, 0, NULL}
+static bool32 mainHeadlessTicksSet(char *string)
+{
+    int n = atoi(string);
+    if (n <= 0)
+    {
+        return FALSE;
+    }
+    hwEngineSetHeadlessTicks((sdword)n);
+    return TRUE;
+}
+
+static bool32 mainEditorRequested = FALSE;
+
+static bool32 mainEditorEnable(char *string)
+{
+    (void)string;
+    mainEditorRequested = TRUE;
+    return TRUE;
+}
+
+sdword mainDisplayIndex = -1;
+
+static bool32 mainDisplaySet(char *string)
+{
+    char *endptr = NULL;
+    long val;
+    if (string == NULL || string[0] == '\0')
+    {
+        return FALSE;
+    }
+    val = strtol(string, &endptr, 10);
+    if (endptr == string || *endptr != '\0' || val < 0)
+    {
+        return FALSE;
+    }
+    mainDisplayIndex = (sdword)val;
+    return TRUE;
+}
+
+static bool32 mainHeadlessEnable(char *string)
+{
+    (void)string;
+    hwEngineSetHeadless(TRUE);
+    return TRUE;
+}
+
 commandoption commandOptions[] =
 {
+    entryFn("/headless",            mainHeadlessEnable,                 " - run data-layer smoke test without a window or GL context, then exit."),
+    entryFnParam("/headlessTicks",  mainHeadlessTicksSet,               " <n> - number of deterministic script ticks for /headless (default 600)."),
+    entryFn("/editor",              mainEditorEnable,                   " - start with the level/campaign editor overlay active (F9 toggles)."),
+    entryFnParam("/display",        mainDisplaySet,                     " <n> - display/monitor index (0-based) to open the window on."),
 #ifdef HW_BUILD_FOR_DEBUGGING
     entryComment("DEBUGGING OPTIONS"),//-----------------------------------------------------
     entryVr("/debug",               DebugWindow, TRUE,                  " - Enable debug window."),
@@ -1695,6 +1747,11 @@ void HandleEvent(SDL_Event const* pEvent) {
 
     dbgAssertOrIgnore(pEvent);
 
+    if (editorUiHandleEvent(pEvent))
+    {
+        return;
+    }
+
 #if MAIN_PRINT_MESSAGES
     dbgMessagef("Event type = 0x%hhx", pEvent->type);
 #endif //MAIN_PRINT_MESSAGES
@@ -1925,6 +1982,16 @@ void HandleEvent(SDL_Event const* pEvent) {
             break; 
     
     
+#ifndef __EMSCRIPTEN__
+        case SDL_WINDOWEVENT:
+            if (pEvent->window.event == SDL_WINDOWEVENT_RESIZED ||
+                pEvent->window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
+            {
+                rndNotifyWindowResized();
+            }
+            break;
+#endif
+
         case SDL_QUIT:
             if (mainActuallyQuit)
             {
@@ -2181,6 +2248,12 @@ int main (int argc, char* argv[])
 
     // set audio resampling to highest quality
     SDL_SetHint(SDL_HINT_AUDIO_RESAMPLING_MODE, "3");
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    if (getenv("WAYLAND_DISPLAY") != NULL && getenv("SDL_VIDEODRIVER") == NULL)
+    {
+        SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
+    }
+#endif
 
     //load in options from the options file
     utyOptionsFileRead();
@@ -2197,6 +2270,11 @@ int main (int argc, char* argv[])
     if (ProcessCommandLine(argc, argv) != OKAY)
     {
         return 0;
+    }
+
+    if (hwEngineIsHeadless())
+    {
+        return hwEngineRunHeadlessSmokeTest(hwEngineGetHeadlessTicks());
     }
 
     // set everything back to original behaviour
@@ -2281,6 +2359,7 @@ int main (int argc, char* argv[])
 
     if (errorString == NULL) {
         preInit = FALSE;
+        editorUiStartup(mainEditorRequested);
 
 #ifdef __EMSCRIPTEN__
         // 0 fps means to use requestAnimationFrame; non-0 means to use setTimeout.

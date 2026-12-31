@@ -14,6 +14,7 @@
 
 #include "CommandDefs.h"
 #include "Debug.h"
+#include "Editor.h"
 #include "FEColour.h"
 #include "font.h"
 #include "FontReg.h"
@@ -188,11 +189,17 @@ void tbSetupHyperspace(void);
 ----------------------------------------------------------------------------*/
 udword tbBumperProcess(regionhandle region, smemsize ID, udword event, udword data)
 {
-    if (tbDisable)
+    if (tbDisable || (editorIsActive() && !editorGet()->playtesting))
     {
         if (tbRegionsAttached)
         {
-            regRegionScroll(tbBumperRegion, 0, tbBumpFullHeight);
+            sdword scrollDown = tbBumpSmooth ? tbBumpPosition : tbBumpFullHeight;
+            if (scrollDown > 0)
+            {
+                regRegionScroll(tbBumperRegion, 0, scrollDown);
+            }
+            tbBumpPosition = 0;
+            tbBumpDirection = 0;
             regMoveLinkChild(tbBaseRegion, NULL);
             tbRegionsAttached = FALSE;
 
@@ -322,6 +329,23 @@ void tbSensorsBegin(char* name, featom* atom)
 void tbButtonRegionDraw(featom *atom, regionhandle region)
 {
     sdword movement;
+    if (editorIsActive() && !editorGet()->playtesting)
+    {
+        if (tbRegionsAttached)
+        {
+            sdword scrollDown = tbBumpSmooth ? tbBumpPosition : tbBumpFullHeight;
+            if (scrollDown > 0)
+            {
+                regRegionScroll(tbBumperRegion, 0, scrollDown);
+            }
+            tbBumpPosition = 0;
+            tbBumpDirection = 0;
+            regMoveLinkChild(tbBaseRegion, NULL);
+            tbRegionsAttached = FALSE;
+            tbTaskBarEnd();
+        }
+        return;
+    }
     if (tbBumpSmooth)
     {                                                       //only move smooth when it's enabled
         if (tbBumpDirection == 1)

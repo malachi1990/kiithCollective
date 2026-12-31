@@ -16,6 +16,7 @@
 #include "ColPick.h"
 #include "CommandNetwork.h"
 #include "Debug.h"
+#include "Faction.h"
 #include "FEFlow.h"
 #include "File.h"
 #include "FontReg.h"
@@ -1761,9 +1762,19 @@ void lgStartGame(char*name,featom*atom)
 
 
     tpGameCreated.flag |= GAME_IN_PROGRESS;
-    for (i=tpGameCreated.numPlayers; i < tpGameCreated.numPlayers+tpGameCreated.numComputers; i++)
     {
-        tpGameCreated.playerInfo[i].race = ranRandom(0)&0x00000001;
+        sdword playableCount = factionGetPlayableCount(FALSE);
+        for (i=tpGameCreated.numPlayers; i < tpGameCreated.numPlayers+tpGameCreated.numComputers; i++)
+        {
+            if (playableCount > 0)
+            {
+                tpGameCreated.playerInfo[i].race = (ubyte)factionGetPlayableByIndex((sdword)(ranRandom(0) % (udword)playableCount), FALSE);
+            }
+            else
+            {
+                tpGameCreated.playerInfo[i].race = ranRandom(0)&0x00000001;
+            }
+        }
     }
 
     titanBroadcastPacket(TITANMSGTYPE_GAMEISSTARTING,&tpGameCreated,sizeof(tpGameCreated));

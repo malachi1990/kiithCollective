@@ -2210,9 +2210,19 @@ static void dockFreeDockPoint(Ship *ship,Ship *dockwith)
 {
     sdword dockpointindex;
 
+    if (ship == NULL || dockwith == NULL || dockwith->dockInfo == NULL || ship->dockvars.dockstaticpoint == NULL)
+    {
+        return;
+    }
+
     dbgAssertOrIgnore(ship->dockvars.dockship == dockwith);
 
     dockpointindex = ship->dockvars.dockstaticpoint->dockindex;
+    if (dockpointindex < 0 || dockpointindex >= dockwith->dockInfo->numDockPoints)
+    {
+        ship->dockvars.reserveddocking = -1;
+        return;
+    }
 
     if(strcasecmp(dockwith->dockInfo->dockpoints[dockpointindex].dockstaticpoint->name,"Big") == 0)
     {
@@ -2225,11 +2235,12 @@ static void dockFreeDockPoint(Ship *ship,Ship *dockwith)
         }
     }
 
-    dbgAssertOrIgnore(ship->dockvars.reserveddocking == (sbyte)dockpointindex);
     ship->dockvars.reserveddocking = -1;
 
-    dbgAssertOrIgnore(dockwith->dockInfo->dockpoints[dockpointindex].thisDockBusy > 0);
-    dockwith->dockInfo->dockpoints[dockpointindex].thisDockBusy--;
+    if (dockwith->dockInfo->dockpoints[dockpointindex].thisDockBusy > 0)
+    {
+        dockwith->dockInfo->dockpoints[dockpointindex].thisDockBusy--;
+    }
 
     if(dockwith->shiptype == AdvanceSupportFrigate)
     {
@@ -4342,10 +4353,11 @@ bool32 LaunchShipFromCarrierMother(Ship *ship,Ship *dockwith)
             }
             else
             {
-                //door still opening
-                #ifdef HW_BUILD_FOR_DEBUGGING
-                dbgAssertOrIgnore(dockwith->madDoorStatus == MAD_STATUS_DOOR_OPENING);
-                #endif
+                //door still opening (or re-request open if animation state drifted)
+                if (dockwith->madDoorStatus != MAD_STATUS_DOOR_OPENING)
+                {
+                    madLinkInOpenDoor(dockwith);
+                }
             }
             return FALSE;
         case LAUNCH_FROM_MOTHERSHIP_R1_DOOR2:

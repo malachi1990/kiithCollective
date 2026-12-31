@@ -293,6 +293,140 @@ sdword svReadMouseEvent(regionhandle region, sdword ID, udword event, udword dat
 
 #define SPIN_FEEDBACK 0.5
 /*-----------------------------------------------------------------------------
+    Name        : svRenderShipInRect
+    Description : Renders a ship using the Construct Units (ShipView) renderer
+                  inside an arbitrary screen rectangle with caller-supplied orbit/zoom.
+----------------------------------------------------------------------------*/
+void svRenderShipInRect(ShipType type, ShipRace race, const rectangle *rect,
+                        real32 yawRad, real32 pitchRad, real32 zoomScalar)
+{
+    ShipStaticInfo *info = NULL;
+    Camera cam;
+    rectangle drawRect;
+    GLint viewPort[4];
+    GLint box[4];
+    sdword width, height, colorIdx;
+    real32 factorX, factorY, dist;
+
+    if (rect == NULL || type == DefaultShip || type == (ShipType)-1)
+    {
+        return;
+    }
+    if (rect->x1 - rect->x0 <= SV_ViewMargin * 2 || rect->y1 - rect->y0 <= SV_ViewMargin * 2)
+    {
+        return;
+    }
+
+    info = GetShipStaticInfoSafe(type, race);
+    if (info == NULL)
+    {
+        info = GetShipStaticInfoSafe(type, GetValidRaceForShipType(type));
+    }
+    if (info == NULL || info->common.LOD == NULL || info->common.LOD->level[0].pData == NULL)
+    {
+        return;
+    }
+
+    drawRect.x0 = rect->x0 + SV_ViewMargin;
+    drawRect.y0 = rect->y0 + SV_ViewMargin;
+    drawRect.x1 = rect->x1 - SV_ViewMargin;
+    drawRect.y1 = rect->y1 - SV_ViewMargin;
+    width = drawRect.x1 - drawRect.x0;
+    height = drawRect.y1 - drawRect.y0;
+    if (width <= 0 || height <= 0)
+    {
+        return;
+    }
+
+    glGetIntegerv(GL_VIEWPORT, viewPort);
+    glGetIntegerv(GL_SCISSOR_BOX, box);
+
+    factorX = (real32)viewPort[2] / (real32)MAIN_WindowWidth;
+    factorY = (real32)viewPort[3] / (real32)MAIN_WindowHeight;
+    glViewport((GLint)(drawRect.x0 * factorX),
+               (GLint)(viewPort[3] - drawRect.y1 * factorY),
+               (GLint)(width * factorX),
+               (GLint)(height * factorY));
+
+    primModeSet2();
+    {
+        rectangle clearRect = { 0, 0, MAIN_WindowWidth - 1, MAIN_WindowHeight - 1 };
+        primRectSolid2(&clearRect, FEC_Background);
+    }
+    primModeClear2();
+
+    glEnable(GL_SCISSOR_TEST);
+    glScissor((GLint)(drawRect.x0 * factorX),
+              (GLint)(viewPort[3] - drawRect.y1 * factorY),
+              (GLint)(width * factorX),
+              (GLint)(height * factorY));
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+
+    memset(&cam, 0, sizeof(cam));
+    cam.fieldofview = (svCamera.fieldofview > 1.0f) ? svCamera.fieldofview : 50.0f;
+    cam.clipPlaneNear = (svCamera.clipPlaneNear > 0.0f) ? svCamera.clipPlaneNear : 1.0f;
+    cam.clipPlaneFar = (svCamera.clipPlaneFar > 100.0f) ? svCamera.clipPlaneFar : 100000.0f;
+    cam.upvector.x = 0.0f;
+    cam.upvector.y = 0.0f;
+    cam.upvector.z = 1.0f;
+    cam.lookatpoint.x = -info->common.staticCollInfo.collsphereoffset.z;
+    cam.lookatpoint.y = -info->common.staticCollInfo.collsphereoffset.x;
+    cam.lookatpoint.z = -info->common.staticCollInfo.collsphereoffset.y;
+
+    dist = (info->minimumZoomDistance + info->common.staticCollInfo.approxcollspheresize) *
+           ((zoomScalar > 0.1f) ? zoomScalar : 1.2f);
+    if (dist < 15.0f) dist = 15.0f;
+    cam.distance = dist;
+    cam.angle = yawRad;
+    cam.declination = -pitchRad;
+    cameraSetEyePosition(&cam);
+
+    rndLightingEnable(TRUE);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    rgluPerspective(cam.fieldofview, (float)width / (float)height, cam.clipPlaneNear, cam.clipPlaneFar);
+
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    rgluLookAt(cam.eyeposition.x, cam.eyeposition.y, cam.eyeposition.z,
+               cam.lookatpoint.x, cam.lookatpoint.y, cam.lookatpoint.z,
+               cam.upvector.x, cam.upvector.y, cam.upvector.z);
+
+    glPushMatrix();
+    glRotatef(-90.0f, 0.0f, 1.0f, 0.0f);
+    glGetFloatv(GL_MODELVIEW_MATRIX, (GLfloat *)(&rndCameraMatrix));
+    glGetFloatv(GL_PROJECTION_MATRIX, (GLfloat *)(&rndProjectionMatrix));
+    glEnable(GL_NORMALIZE);
+    glLightfv(GL_LIGHT0, GL_POSITION, lightPosition0);
+
+    colorIdx = universe.curPlayerIndex;
+    if (info->shipOrDerelict.teamColor[colorIdx] == 0)
+    {
+        for (colorIdx = 0; colorIdx < MAX_MULTIPLAYER_PLAYERS; colorIdx++)
+        {
+            if (info->shipOrDerelict.teamColor[colorIdx] != 0)
+            {
+                break;
+            }
+        }
+        if (colorIdx == MAX_MULTIPLAYER_PLAYERS)
+        {
+            colorIdx = universe.curPlayerIndex;
+        }
+    }
+    meshRender((meshdata *)info->common.LOD->level[0].pData, colorIdx);
+
+    glDisable(GL_NORMALIZE);
+    glPopMatrix();
+
+    primModeSet2();
+    glScissor(box[0], box[1], box[2], box[3]);
+    glViewport(viewPort[0], viewPort[1], viewPort[2], viewPort[3]);
+    rndLightingEnable(FALSE);
+}
+
+/*-----------------------------------------------------------------------------
     Name        : svShipViewRender
     Description : Callback which draws the main ship view.
     Inputs      : standard FE callback

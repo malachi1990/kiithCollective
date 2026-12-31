@@ -987,6 +987,12 @@ void nebGo(vector* origin, vector* dimension, udword numOfChunks, udword numOfTe
 {
     nebulae_t* neb;
 
+    if (numNebulae >= NEB_MAX_NEBULAE)
+    {
+        dbgMessagef("WARNING: Maximum number of nebulae (%d) reached; ignoring extra nebula.", NEB_MAX_NEBULAE);
+        return;
+    }
+
     neb = &nebNebulae[numNebulae++];
 
     nebAllocateChunks(neb, numOfChunks);

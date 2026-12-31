@@ -23,6 +23,7 @@
 #include "Crates.h"
 #include "Damage.h"
 #include "Debug.h"
+#include "Editor.h"
 #include "FastMath.h"
 #include "FlightMan.h"
 #include "glinc.h"
@@ -757,7 +758,10 @@ void univAddToWorldList(Derelict *world)
             return;
         }
     }
-    dbgAssertOrIgnore(FALSE);
+    /* Extra worldRender derelicts beyond UNIV_NUMBER_WORLDS are still rendered
+     * directly from universe.DerelictList; universe.world[] stays fixed-size
+     * for savegame compatibility. */
+    return;
 }
 
 /*-----------------------------------------------------------------------------
@@ -817,6 +821,7 @@ Derelict *univAddDerelictByStatInfo(DerelictType derelictType, DerelictStaticInf
     newDerelict->header.objtype = OBJ_DerelictType;
     newDerelict->header.flags = SOF_Rotatable + SOF_Impactable + SOF_Targetable;
     newDerelict->derelicttype = derelictType;
+    newDerelict->renderScale = 1.0f;
     newDerelict->staticinfo = stat;
     newDerelict->TractorTrue = FALSE;
     newDerelict->tractorbeaminfo = 0;
@@ -7051,6 +7056,8 @@ void univUpdateRenderList()
 
     listRemoveAll(&universe.RenderList);
 
+    bool32 editorShowAll = editorIsActive() && !editorGet()->playtesting;
+
     while (objnode != NULL)
     {
         obj = (SpaceObj *)listGetStructOfNode(objnode);
@@ -7058,12 +7065,24 @@ void univUpdateRenderList()
         vecSub(distvec,lookatposition,obj->posinfo.position);
         distsqr = vecMagnitudeSquared(distvec);
 
-        if (obj->header.flags & SOF_ForceVisible)
+        bool32 forceVisible = (obj->header.flags & SOF_ForceVisible) != 0;
+        if (editorShowAll && (obj->header.objtype == OBJ_ShipType || obj->header.objtype == OBJ_DerelictType))
+        {
+            forceVisible = TRUE;
+        }
+        if (forceVisible)
         {                                                   //if object is to always be in render list
             vecSub(obj->cameraDistanceVector, eyeposition, obj->posinfo.position);
             obj->cameraDistanceSquared = vecMagnitudeSquared(obj->cameraDistanceVector);
 
-            listAddNode(&universe.RenderList, &obj->renderlink, obj);
+            if (bitTest(obj->header.flags, SOF_AlwaysSortFront))
+            {
+                listAddNode(&sortFrontList, &obj->renderlink, obj);
+            }
+            else
+            {
+                listAddNode(&universe.RenderList, &obj->renderlink, obj);
+            }
         }
         else
         {                                                   //else check if object should be in render list
@@ -7508,6 +7527,7 @@ bool32 univUpdate(real32 phystimeelapsed)
     PTSLAB(4,"compplayer");
 
     cratesUpdate();
+    hazardZonesUpdate(universe.phystimeelapsed);
 
     aiplayerUpdateAll();
     PTEND(4);

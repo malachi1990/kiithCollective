@@ -17,9 +17,10 @@
 
 #define SAVE_VERSION_NUMBER_HWSDL_1     0x10ad0028  // => (20031124) bump for Homeworld SDL project
 #define SAVE_VERSION_NUMBER_HWSDL_2     0x10ad0029  // => (20061214) currentMission -> MissionEnum
+#define SAVE_VERSION_NUMBER_HWSDL_3     0x10ad002a  // => added planet derelict types and Derelict.renderScale
 
 // don't forget to update SaveGame.c: supportedVersionNumbers[] if you change this
-#define SAVE_VERSION_NUMBER             SAVE_VERSION_NUMBER_HWSDL_2
+#define SAVE_VERSION_NUMBER             SAVE_VERSION_NUMBER_HWSDL_3
 
 #define BASIC_STRUCTURE                 0x80000000
 #define VARIABLE_STRUCTURE              0x40000000
@@ -88,6 +89,8 @@ typedef struct
 #define VerifyChunkNoSize(c,t)          \
     dbgAssertOrIgnore(c);                       \
     dbgAssertOrIgnore((c)->type == (t));
+
+extern sdword saveGameVersionNumber;
 
 bool32 SaveGame(char *filename);
 void LoadGame(char *filename);

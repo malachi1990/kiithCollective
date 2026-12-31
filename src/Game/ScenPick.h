@@ -81,6 +81,9 @@ extern sdword spScenarioListLength;
 //startup/shutdown
 void spStartup(void);
 void spShutdown(void);
+void spReloadScenarios(const char *selectTitle);
+void spRemoveMap(char *name, featom *atom);
+void spScenarioFileDraw(featom *atom, regionhandle region);
 
 //run the scenario picker
 void spScenarioPick(char *dest);

@@ -496,6 +496,7 @@ DEFINE_TASK(nisUpdateTask)
                 {
                     nisStop(thisNisPlaying);
                     nisDelete(thisNisHeader);
+                    thisNisHeader = NULL;
                     if (nisScissorFadeOut == 0.0f)
                     {
                         taskPause(nisTaskHandle);
@@ -867,8 +868,69 @@ Ship *nisNewObjectCreate(nisplaying *NIS, sdword index, nisheader *header, space
 void nisScissorBarsReset(void)
 {
     nisBlackFade = nisBlackFadeDest = 0.0f;                 //no fade is the default
+    nisBlackFadeRate = 0.0f;
     nisFullyScissored = FALSE;
     nisScissorFadeIn = nisScissorFadeOut = nisScissorFadeTime = nisScissorFade = 0.0f;
+}
+
+/*-----------------------------------------------------------------------------
+    Name        : nisReset
+    Description : Abort any active NIS and reset NIS global state safely on gameEnd.
+    Inputs      : void
+    Outputs     :
+    Return      : void
+----------------------------------------------------------------------------*/
+void nisReset(void)
+{
+    sdword index;
+
+    if (thisNisPlaying != NULL)
+    {
+        if (thisNisPlaying->objectSplines != NULL)
+        {
+            memFree(thisNisPlaying->objectSplines);
+        }
+        for (index = 0; index < thisNisPlaying->nCameras; index++)
+        {
+            if (thisNisPlaying->camerasInMotion[index].cam != NULL)
+            {
+                memFree(thisNisPlaying->camerasInMotion[index].cam);
+            }
+        }
+        if (thisNisPlaying->cameraSplines != NULL)
+        {
+            memFree(thisNisPlaying->cameraSplines);
+        }
+        memFree(thisNisPlaying);
+        thisNisPlaying = NULL;
+    }
+    if (thisNisHeader != NULL)
+    {
+        nisDelete(thisNisHeader);
+        thisNisHeader = NULL;
+    }
+    thisNisDoneCB = NULL;
+    nisIsRunning = FALSE;
+    nisCaptureCamera = FALSE;
+    nisCamera = NULL;
+    nisPaused = FALSE;
+    nisNewNISStarted = FALSE;
+    nisMusicPlaying = FALSE;
+    nisTextCardIndex = 0;
+    nisCameraCutTime = 0.0f;
+    nisCameraCutStage2 = -1.0f;
+    nisCameraCutOut = FALSE;
+    nisUniversePause = FALSE;
+    nisUniverseHidden = FALSE;
+    nisTaskToPause = FALSE;
+    nisTaskToResume = FALSE;
+    nisScissorBarsReset();
+#if NIS_RENDERLIST_DISABLE
+    universe.dontUpdateRenderList = FALSE;
+#endif
+    mrNISStopping();
+    unitCapEnable();
+    taskPause(nisTaskHandle);
 }
 
 /*-----------------------------------------------------------------------------
@@ -1498,20 +1560,20 @@ void nisSeek(nisplaying *NIS, real32 seekTime)
                             NIS->header->objectPath[index].times, NIS->header->objectPath[index].parameters);
                     currentPos[j] = bsCurveUpdate(path->curve[j], seekTime);//update to a good point
                 }
-            }
 
-            if (currentPos[j] != REALlyBig)
-            {                                               //seek to the current position
-                newShip->obj.posinfo.position.x = position.x - currentPos[2];
-                newShip->obj.posinfo.position.y = position.y + currentPos[0];
-                newShip->obj.posinfo.position.z = position.z + currentPos[1];
+                if (currentPos[0] != REALlyBig)
+                {                                           //seek to the current position
+                    newShip->obj.posinfo.position.x = position.x - currentPos[2];
+                    newShip->obj.posinfo.position.y = position.y + currentPos[0];
+                    newShip->obj.posinfo.position.z = position.z + currentPos[1];
 
-                startVector.x = currentPos[3];
-                startVector.y = currentPos[4];
-                startVector.z = currentPos[5];
-                nisShipEulerToMatrix(&newShip->rotatable.rotinfo.coordsys, &startVector);
+                    startVector.x = currentPos[3];
+                    startVector.y = currentPos[4];
+                    startVector.z = currentPos[5];
+                    nisShipEulerToMatrix(&newShip->rotatable.rotinfo.coordsys, &startVector);
 
-                univUpdateObjRotInfo((SpaceObjRot *)newShip);
+                    univUpdateObjRotInfo((SpaceObjRot *)newShip);
+                }
             }
 //            path->bObjectDied = FALSE;
             bitClear(path->flags, OMF_ObjectDied);
@@ -1786,7 +1848,7 @@ real32 nisUpdate(nisplaying *NIS, real32 timeElapsed)
     for (index = 0; index < NIS->nObjects; index++)
     {                                                       //for each object in motion NIS
         path = &NIS->objectsInMotion[index];                //get pointer to object motion path
-        if (bitTest(path->flags, OMF_CurvesDeleted))
+        if (bitTest(path->flags, OMF_CurvesDeleted) || path->spaceobj == NULL)
         {                                                   //if the object is already dead
             continue;
         }

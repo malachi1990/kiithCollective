@@ -1,6 +1,8 @@
-# Welcome to the Gardens of Kadesh
+# Welcome to the openHomeworld
 
-**📣⚠️The GoK project is currently on hold, and no longer actively maintained!⚠️**
+This is based off the Gardens of Kadesh archive of Homeworld. 
+
+> **Alpha Notice (`v0.1.0-alpha-mapEditor`):** This fork is in early alpha. The **save game format is unstable** and may change in future builds as data-driven factions, ships, and derelicts are implemented. Existing saves are not guaranteed to remain compatible across alpha releases.
 
 You can open issues and merge requests, but no one will look at them.
 If you want to advertize for your own fork, please open an MR titled "[Fork] {name of your fork}" with a short description of your objectives/vision for that fork.

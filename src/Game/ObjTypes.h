@@ -217,6 +217,15 @@ typedef enum
     M13PanelC,
     //hyperspace gate dummy derelict
     HyperspaceGate,
+    //ringed & solar-system background planets
+    Saturn,
+    Neptune,
+    Mercury,
+    Venus,
+    Earth,
+    Mars,
+    Jupiter,
+    Uranus,
     NUM_DERELICTTYPES
 } DerelictType;
 

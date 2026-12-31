@@ -7,6 +7,8 @@
 // =============================================================================
 
 #include "ColPick.h"
+#include "Faction.h"
+#include "Globals.h"
 
 #include "FastMath.h"
 #include "font.h"
@@ -353,8 +355,11 @@ void cpPreviewTexturePrepare(void)
 #if PREVIEW_IMAGE
     real32 scalar0, scalar1;
 
-    scalar0 = cpScalarFromCurveGet(&colPickScalarCurve[whichRaceSelected * 2], colUbyteToReal(cpBaseHue), colUbyteToReal(cpBaseSaturation), colUbyteToReal(cpBaseValue));
-    scalar1 = cpScalarFromCurveGet(&colPickScalarCurve[whichRaceSelected * 2 + 1], colUbyteToReal(cpStripeHue), colUbyteToReal(cpStripeSaturation), colUbyteToReal(cpStripeValue));
+    {
+        ShipRace curveRace = (whichRaceSelected < NUM_RACES) ? whichRaceSelected : R1;
+        scalar0 = cpScalarFromCurveGet(&colPickScalarCurve[curveRace * 2], colUbyteToReal(cpBaseHue), colUbyteToReal(cpBaseSaturation), colUbyteToReal(cpBaseValue));
+        scalar1 = cpScalarFromCurveGet(&colPickScalarCurve[curveRace * 2 + 1], colUbyteToReal(cpStripeHue), colUbyteToReal(cpStripeSaturation), colUbyteToReal(cpStripeValue));
+    }
     //colorize the palette for the preview image
     dbgAssertOrIgnore(cpPreviewTexturePalette != NULL);
     trBufferColorRGB(cpPreviewTexturePalette, (color *)cpPreviewImage->palette,
@@ -778,22 +783,55 @@ void cpNewRace(char *name, featom *atom)
     {
         cpColorsPicked = FALSE;
     }
-    if (!FEFIRSTCALL(atom))
     {
-        whichRaceSelected = (!strcmp(name, "CP_RaceOne")) ? R1 : R2;
-        if (whichRaceSelected != oldRace && (!cpColorsPicked))
-        {                                                   //if new race selected and no colors picked
-            swap(teColorSchemes[0], teColorSchemes[1], tempScheme);//swap default R1/R2 color schemes
-            cpColorsUpdate(teColorSchemes[0].textureColor.base, teColorSchemes[0].textureColor.detail);
-            cpDirtyPreviewImage();
+        bool32 forCampaign = singlePlayerGame ? TRUE : FALSE;
+        sdword playableCount = factionGetPlayableCount(forCampaign);
+        ShipRace firstPlayable = factionGetPlayableByIndex(0, forCampaign);
+
+        if (!FEFIRSTCALL(atom))
+        {
+            if (!strcmp(name, "CP_RaceOne") || playableCount <= 1)
+            {
+                whichRaceSelected = firstPlayable;
+            }
+            else if (playableCount > 2)
+            {
+                whichRaceSelected = factionCycleNextPlayable(whichRaceSelected, forCampaign);
+                if (whichRaceSelected == firstPlayable)
+                {
+                    whichRaceSelected = factionCycleNextPlayable(whichRaceSelected, forCampaign);
+                }
+            }
+            else
+            {
+                whichRaceSelected = factionGetPlayableByIndex(1, forCampaign);
+            }
+            if (whichRaceSelected != oldRace && (!cpColorsPicked))
+            {                                                   //if new race selected and no colors picked
+                const FactionDef *fd = factionGetById(whichRaceSelected);
+                if (fd != NULL && whichRaceSelected != R1 && whichRaceSelected != R2)
+                {
+                    cpColorsUpdate(fd->default_base_color, fd->default_stripe_color);
+                }
+                else
+                {
+                    swap(teColorSchemes[0], teColorSchemes[1], tempScheme);//swap default R1/R2 color schemes
+                    cpColorsUpdate(teColorSchemes[0].textureColor.base, teColorSchemes[0].textureColor.detail);
+                }
+                cpDirtyPreviewImage();
+            }
         }
-    }
+        else if (factionGetById(whichRaceSelected) == NULL)
+        {
+            whichRaceSelected = firstPlayable;
+        }
 #if defined(HW_GAME_DEMO)
 forcedToRace1:;
 #endif
-    // ensure non-selected button Off, selected On
-    raceOne = (whichRaceSelected == R1) ? TRUE : FALSE;
-    raceTwo = (whichRaceSelected == R2) ? TRUE : FALSE;
+        // ensure non-selected button Off, selected On
+        raceOne = (whichRaceSelected == firstPlayable) ? TRUE : FALSE;
+        raceTwo = (whichRaceSelected != firstPlayable) ? TRUE : FALSE;
+    }
     feToggleButtonSet("CP_RaceOne", raceOne);
     feToggleButtonSet("CP_RaceTwo", raceTwo);
     cpPreviewImageDelete();
@@ -997,7 +1035,7 @@ void cpHueSaturationDraw(featom *atom, regionhandle region)
                         CP_HueSaturationCircleSegments, CP_HueSaturationCircleColor);
 #if CP_VISUALIZE_CURVES
     {
-        colpickcurve *curve = &colPickScalarCurve[whichRaceSelected * 2];
+        colpickcurve *curve = &colPickScalarCurve[((whichRaceSelected < NUM_RACES) ? whichRaceSelected : R1) * 2];
         sdword cIndex, index;
         real32 realX0, realY0, realWidth, realHeight;
 
@@ -1318,18 +1356,26 @@ real32 cpScalarFromCurveGet(colpickcurve *curve, real32 hue, real32 sat, real32 
 void cpTeamEffectScalars(real32 *scalar0, real32 *scalar1, color c0, color c1, ShipRace race)
 {
     real32 red, green, blue, hue, sat, val;
+    ShipRace curveRace = (race < NUM_RACES) ? race : R1;
 
-    dbgAssertOrIgnore(race >= 0 && race < NUM_RACES);
+    if (race >= NUM_RACES)
+    {
+        const FactionDef *fd = factionGetById(race);
+        if (fd != NULL && fd->fallback_asset_race < NUM_RACES)
+        {
+            curveRace = fd->fallback_asset_race;
+        }
+    }
     red = colUbyteToReal(colRed(c0));                       //get floating-point colors
     green = colUbyteToReal(colGreen(c0));
     blue = colUbyteToReal(colBlue(c0));
     colRGBToHSV(&hue, &sat, &val, red, green, blue);        //convert to HSV
-    *scalar0 = cpScalarFromCurveGet(&colPickScalarCurve[race * 2], hue, sat, val);//get scalar from curve
+    *scalar0 = cpScalarFromCurveGet(&colPickScalarCurve[curveRace * 2], hue, sat, val);//get scalar from curve
     red = colUbyteToReal(colRed(c1));
     green = colUbyteToReal(colGreen(c1));
     blue = colUbyteToReal(colBlue(c1));
     colRGBToHSV(&hue, &sat, &val, red, green, blue);
-    *scalar1 = cpScalarFromCurveGet(&colPickScalarCurve[race * 2 + 1], hue, sat, val);
+    *scalar1 = cpScalarFromCurveGet(&colPickScalarCurve[curveRace * 2 + 1], hue, sat, val);
 }
 
 /*-----------------------------------------------------------------------------

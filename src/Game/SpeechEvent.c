@@ -8,7 +8,7 @@
 
 #include "SpeechEvent.h"
 
-//#include "bink.h"
+#include "avi.h"
 #include "Blobs.h"
 #include "Chatting.h"
 #include "File.h"
@@ -725,6 +725,19 @@ void speechEventUpdate(void)
     speechQueueUpdate();
 }
 
+bool32 speechEventIsActive(void)
+{
+    sdword i;
+    for (i = 0; i < SE_NUM_ACTORS; i++)
+    {
+        if (speechqueue[i].status >= SOUND_PLAYING || speechqueue[i].nextevent >= SOUND_OK)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 
 /*-----------------------------------------------------------------------------
     Name        :
@@ -783,9 +796,7 @@ void speechQueueUpdate(void)
         &&  (pSQueue->nextevent >= SOUND_OK)
         &&  (!pSQueue->locked)
         &&  (((universe.totaltimeelapsed - pSQueue->timeover) >= SPEECH_PAUSE) || !gameIsRunning
-#if 0   /* For reasons of Bink... */
-               || !binkDonePlaying
-#endif
+               || !aviDonePlaying
                || FalkosFuckedUpTutorialFlag))
         {
             /* find the event that we should play */

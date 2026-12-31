@@ -114,7 +114,7 @@
 //default memory heap size
 #define MEM_HeapSizeDefault     (64 * 1024 * 1024)
 #define MEM_HeapDefaultScalar   0.40f
-#define MEM_HeapDefaultMax      (128 * 1024 * 1024)
+#define MEM_HeapDefaultMax      (256 * 1024 * 1024)
 
 //default name strings
 #define MEM_NameHeap            "HeapLow(free)"
@@ -160,8 +160,8 @@
 #define MS_NameStringLength     64
 
 //definitions for growing the memory heaps
-#define MGH_NumberGrowthHeaps   16              //maximum number of extra heaps we can grow to
-#define MGH_MinGrowthSize       (8 * 1024 * 1024 - sizeof(memcookie) * 2)//grow in 8MB increments.  That's 64MB extra heap size.  Should be sufficient.
+#define MGH_NumberGrowthHeaps   64              //maximum number of extra heaps we can grow to
+#define MGH_MinGrowthSize       (16 * 1024 * 1024 - sizeof(memcookie) * 2)//grow in 16MB increments lazily for multi-planet/modded maps.
 
 /*=============================================================================
     Type definitions:

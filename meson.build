@@ -2,7 +2,7 @@ project(
 	'homeworld',
 	'c',
 	# The "real" version displayed in-game is determined below. This is a fallback string that can be lazily updated whenever you feel like it.
-	version: 'unspecified-1.2.2+',
+	version: 'v0.1.0-alpha-mapEditor',
 	default_options: ['warning_level=3', 'c_std=gnu11', 'b_sanitize=address,undefined'],
 )
 
@@ -59,6 +59,7 @@ c_base_args = [
 ]
 
 c_gcc_warning_args = [
+	'-fno-strict-aliasing',
 	'-Wall',
 	'-Wextra',
 	# Treat all warnings as errors. We want all new code to be as safe & clean as possible
@@ -279,6 +280,9 @@ subdir('tools')
 subdir('src')
 subdir('tools/biggie')
 subdir('tools/monochrome-btg')
+if host_machine.system() != 'emscripten'
+	subdir('tools/migrate_assets')
+endif
 
 if build_machine.cpu_family() == 'x86_64'
 	subdir('tools/x86_64')
@@ -287,6 +291,31 @@ endif
 if host_machine.system() == 'emscripten'
 	fs = import('fs')
 	copy = fs.copyfile('wasm/index.html')
+endif
+
+if host_machine.system() != 'emscripten'
+	subdir('tests')
+endif
+
+# Copy custom assets from CustomAssets/ into GameData/ during compilation
+py_copy = find_program('python3', 'python', required: false)
+if py_copy.found()
+	custom_assets_stamp = custom_target(
+		'copy_custom_assets',
+		output: 'custom_assets.stamp',
+		command: [
+			py_copy,
+			'-c',
+			'import pathlib, shutil, sys; src = pathlib.Path(sys.argv[1]); dst = pathlib.Path(sys.argv[2]); stamp = pathlib.Path(sys.argv[3]); '
+			+ '[((dst / p.relative_to(src)).parent.mkdir(parents=True, exist_ok=True), shutil.copy2(p, dst / p.relative_to(src))) for p in src.rglob("*") if p.is_file()] if src.is_dir() else None; '
+			+ 'stamp.write_text("ok\\n")',
+			meson.project_source_root() / 'CustomAssets',
+			meson.project_source_root() / 'GameData',
+			'@OUTPUT@',
+		],
+		build_by_default: true,
+		build_always_stale: true,
+	)
 endif
 
 if host_machine.system() == 'emscripten'

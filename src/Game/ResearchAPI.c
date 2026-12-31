@@ -10,13 +10,16 @@
 
 #include "ConsMgr.h"
 #include "Debug.h"
+#include "Faction.h"
 #include "FEReg.h"
+#include "Globals.h"
 #include "LinkedList.h"
 #include "Memory.h"
 #include "MultiplayerGame.h"
 #include "ObjTypes.h"
 #include "ResearchAPI.h"
 #include "ResearchGUI.h"
+#include "ResearchTree.h"
 #include "ShipDefs.h"
 #include "SoundEvent.h"
 #include "StatScript.h"
@@ -386,6 +389,17 @@ void   rmAddTechToPlayer(struct Player *player, udword techlevel)
 ----------------------------------------------------------------------------*/
 bool32 rmCanBuildShip(Player *player, ShipType type)
 {
+    const FactionDef *fd = factionGetById(player->race);
+    const FactionTechTree *customTree = (fd != NULL) ? (singlePlayerGame ? &fd->sp_tech_tree : &fd->mp_tech_tree) : NULL;
+
+    if (customTree != NULL && customTree->configured)
+    {
+        return factionCanPlayerBuildShip(player->playerIndex, player->race, singlePlayerGame, type, player->researchinfo.HasTechnology);
+    }
+    if ((sdword)type < 0 || type >= TOTAL_STD_SHIPS || player->researchinfo.techstat == NULL)
+    {
+        return factionCanPlayerBuildShip(player->playerIndex, player->race, singlePlayerGame, type, player->researchinfo.HasTechnology);
+    }
     if (bitTest(player->researchinfo.techstat->TechNeededToBuildShip[type], RM_Disabled))
     {
         return(FALSE);
@@ -998,6 +1012,14 @@ void rmAPIStartup(void)
     scriptSet(NULL,"ResearchDepend.script",TechnologyDependancies);
 #endif
 
+    researchTreeDiscoverFromActiveMods();
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R1, TRUE,  &SinglePlayerR1TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R2, TRUE,  &SinglePlayerR2TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R1, FALSE, &MultiPlayerR1TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R2, FALSE, &MultiPlayerR2TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R1, FALSE, &MultiPlayerCR1TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R2, FALSE, &MultiPlayerCR2TechStatic);
+
     rmSetPrintList(RM_SPR1,&SinglePlayerR1TechStatic);
     rmSetPrintList(RM_SPR2,&SinglePlayerR2TechStatic);
     rmSetPrintList(RM_MPR1,&MultiPlayerR1TechStatic);
@@ -1144,6 +1166,14 @@ void rmResetStaticInfo(void)
 #else
     scriptSet(NULL,"ResearchDepend.script",TechnologyDependancies);
 #endif
+
+    researchTreeDiscoverFromActiveMods();
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R1, TRUE,  &SinglePlayerR1TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R2, TRUE,  &SinglePlayerR2TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R1, FALSE, &MultiPlayerR1TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R2, FALSE, &MultiPlayerR2TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R1, FALSE, &MultiPlayerCR1TechStatic);
+    researchTreeApplyToTechStatics(researchTreeGetActive(), R2, FALSE, &MultiPlayerCR2TechStatic);
 
     rmSetPrintList(RM_SPR1,&SinglePlayerR1TechStatic);
     rmSetPrintList(RM_SPR2,&SinglePlayerR2TechStatic);

@@ -14,12 +14,15 @@
 #include "Alliance.h"
 #include "Animatic.h"
 #include "Attributes.h"
+#include "Campaign.h"
+#include "MissionScript.h"
 //#include "bink.h"
 #include "Collision.h"
 #include "CommandDefs.h"
 #include "CommandWrap.h"
 #include "Damage.h"
 #include "DDDFrigate.h"
+#include "Editor.h"
 #include "FEFlow.h"
 #include "FastMath.h"
 #include "File.h"
@@ -164,8 +167,8 @@ sdword warpLevel                =   0;
 fibfileheader *spHyperspaceRollCallHandle = NULL;
 regionhandle   spHyperspaceRollCallScreen = NULL;
 
-char spMissionsDir [32] = "";
-char spMissionsFile[32] = "";
+char spMissionsDir [128] = "";
+char spMissionsFile[128] = "";
 
 SinglePlayerGameInfo singlePlayerGameInfo;
 
@@ -333,6 +336,11 @@ fedrawcallback spHyperspaceDrawCallback[] =
 udword convertMissionToSequenceIndex(MissionEnum mission)
 {
     udword index = 0;
+
+    if (!campaignIsClassicActive() || mission == MISSION_ENUM_NOT_INITIALISED)
+    {
+        return 0;
+    }
     
     for (index = 0; index < NUMBER_MISSIONS_IN_SEQUENCE; index++)
     {
@@ -360,6 +368,7 @@ void spResetMissionSequenceToBeginning(void)
 void spSetCurrentMission(MissionEnum mission)
 {
     singlePlayerGameInfo.currentMission = mission;
+    campaignSetCurrentMissionByLegacyEnum(mission);
     
     singlePlayerCurrentMissionIndex
         = convertMissionToSequenceIndex(mission);
@@ -399,6 +408,13 @@ MissionEnum spGetAdjacentMission(sbyte direction)
 
 void GetMissionsDirAndFile(MissionEnum mission)
 {
+    const CampaignMissionDef *cm = campaignGetCurrentMission();
+    if (!campaignIsClassicActive() && cm != NULL && cm->level_file[0] != '\0')
+    {
+        snprintf(spMissionsDir, sizeof(spMissionsDir), "%s", cm->directory);
+        snprintf(spMissionsFile, sizeof(spMissionsFile), "%s", cm->level_file);
+        return;
+    }
 #ifdef HW_GAME_RAIDER_RETREAT
     if (mission == MISSION_5B_TURANIC_RAIDER_PLANETOID)
     {
@@ -608,9 +624,18 @@ typedef void (*GetStrengthOfFleet)(Player *player);
 void SetFleetModifier(sdword level,GetStrengthOfFleet getStrengthOfFleetFunc)
 {
     real32 comparestrength,comparestrength2;
+    const CampaignMissionDef *cm = campaignGetCurrentMission();
 
-    comparestrength = BaseFleetStrengthForLevel[level];
-    comparestrength2 = AdvancedFleetStrengthForLevel[level];
+    if (!campaignIsClassicActive() && cm != NULL && cm->fleet_strength_advanced > cm->fleet_strength_base)
+    {
+        comparestrength = cm->fleet_strength_base;
+        comparestrength2 = cm->fleet_strength_advanced;
+    }
+    else
+    {
+        comparestrength = BaseFleetStrengthForLevel[level];
+        comparestrength2 = AdvancedFleetStrengthForLevel[level];
+    }
 
     if ((comparestrength == 0.0f) || (comparestrength2 <= comparestrength))
     {
@@ -1921,9 +1946,14 @@ void singlePlayerInit(void)
         {
             singlePlayerGameInfo.currentMission = warpLevel;
         }
-        else
+        else if (campaignIsClassicActive())
         {
             singlePlayerGameInfo.currentMission = missionSequence[singlePlayerCurrentMissionIndex];
+        }
+        else
+        {
+            const CampaignMissionDef *cm = campaignGetCurrentMission();
+            singlePlayerGameInfo.currentMission = (cm != NULL) ? cm->legacy_enum : MISSION_ENUM_NOT_INITIALISED;
         }
     }
 
@@ -1968,6 +1998,7 @@ void spMainScreen(void)
     lmCloseIfOpen();
     feAllMenusDelete();                                     //make sure no menus stay up during NIS
     tbForceTaskbar(FALSE);                                  //make sure taskbar is down during NIS
+    ioResetDisableCount();
 }
 
 void spLockout(udword flags)
@@ -2126,6 +2157,7 @@ void singlePlayerClose(void)
     //tbButtonDelete(hyperspacetbbutton);
     tbButtonListRefresh();
 
+    missionScriptStopActive();
     kasClose();
 
     if (spHyperspaceRollCallHandle)
@@ -2346,6 +2378,11 @@ void UpdateMidLevelHyperspacingShips(void)
 {
     bool32 addedShipToHyperspace = FALSE;
     sdword i;
+
+    if (singlePlayerGameInfo.ShipsToHyperspace.selection == NULL)
+    {
+        return;
+    }
 
     // update any mid-level hyperspacing away ships
     for (i=0;i<singlePlayerGameInfo.ShipsToHyperspace.selection->numShips; )
@@ -2906,8 +2943,93 @@ udword spOldMissionNumber(MissionEnum missionEnum)
     return oldMissionValue;
 }
 
+static sdword spScriptGetTeamShipCount(const char *teamLabel, void *userData)
+{
+    GrowSelection *ships;
+    (void)userData;
+    if (teamLabel == NULL || teamLabel[0] == '\0')
+    {
+        return 0;
+    }
+    ships = kasAITeamShipsPtr((char *)teamLabel);
+    return (ships != NULL && ships->selection != NULL) ? ships->selection->numShips : 0;
+}
+
+static void spScriptGivePlayerRUs(sdword amount, void *userData)
+{
+    (void)userData;
+    universe.players[0].resourceUnits += amount;
+}
+
+static void spScriptAddObjective(const char *id, const char *text, void *userData)
+{
+    (void)userData;
+    objectiveAndFleetIntelligenceCreate((char *)id, (char *)text, (char *)text, FALSE, TRUE);
+}
+
+static void spScriptCompleteObjective(const char *id, void *userData)
+{
+    (void)userData;
+    objectiveSet((char *)id, TRUE);
+}
+
+static void spScriptPopupMessage(const char *text, void *userData)
+{
+    (void)userData;
+    fleetIntelligenceCreate((char *)text, TRUE);
+}
+
+static void spScriptOnMissionComplete(const char *branchTrigger, void *userData)
+{
+    const CampaignMissionDef *nextM = NULL;
+    (void)userData;
+    if (branchTrigger != NULL && branchTrigger[0] != '\0')
+    {
+        nextM = campaignTriggerBranch(branchTrigger);
+    }
+    if (nextM == NULL)
+    {
+        nextM = campaignAdvanceNext();
+    }
+    if (nextM != NULL && nextM->legacy_enum != MISSION_ENUM_NOT_INITIALISED)
+    {
+        singlePlayerGameInfo.currentMission = nextM->legacy_enum;
+    }
+    singlePlayerGameInfo.playerCanHyperspace = TRUE;
+    singlePlayerGameInfo.onCompleteHyperspace = TRUE;
+}
+
 void singlePlayerKasMissionStart(MissionEnum mission)
 {
+    const CampaignMissionDef *cm = campaignGetCurrentMission();
+    missionScriptStopActive();
+    if (cm != NULL && cm->script_file[0] != '\0')
+    {
+        MissionScriptCallbacks cbs;
+        char fullScriptPath[256];
+        memset(&cbs, 0, sizeof(cbs));
+        cbs.getTeamShipCount = spScriptGetTeamShipCount;
+        cbs.givePlayerRUs = spScriptGivePlayerRUs;
+        cbs.addObjective = spScriptAddObjective;
+        cbs.completeObjective = spScriptCompleteObjective;
+        cbs.popupMessage = spScriptPopupMessage;
+        cbs.onMissionComplete = spScriptOnMissionComplete;
+        snprintf(fullScriptPath, sizeof(fullScriptPath), "%s%s", cm->directory, cm->script_file);
+        if (missionScriptStartActiveFromFile(fullScriptPath, &cbs) ||
+            missionScriptStartActiveFromFile(cm->script_file, &cbs))
+        {
+            if (mission == MISSION_ENUM_NOT_INITIALISED)
+            {
+                kasClose();
+                return;
+            }
+        }
+    }
+    if (mission == MISSION_ENUM_NOT_INITIALISED)
+    {
+        kasClose();
+        return;
+    }
     switch (mission)
     {
         case MISSION_1_KHARAK_SYSTEM:              kasMissionStart("mission01",     Init_Mission01,     Watch_Mission01);      break;
@@ -3240,6 +3362,23 @@ void singlePlayerNisStoppedCB(void)
 ----------------------------------------------------------------------------*/
 void singlePlayerNISNamesGet(char **nisname, char **scriptname, bool32 *centreMothership, sdword nisNumber)
 {
+    static char s_customNisFile[128];
+    static char s_customScriptFile[128];
+    const CampaignMissionDef *cm = campaignGetCurrentMission();
+    if (!campaignIsClassicActive() && cm != NULL)
+    {
+        bool32 isOutro = (nisNumber == singlePlayerGameInfo.onCompletePlayNIS);
+        if (campaignResolveNISForFaction(cm, isOutro, universe.players[0].race,
+                                         s_customNisFile, sizeof(s_customNisFile),
+                                         s_customScriptFile, sizeof(s_customScriptFile),
+                                         centreMothership))
+        {
+            *nisname = s_customNisFile;
+            *scriptname = s_customScriptFile;
+            singlePlayerNISName = *nisname;
+            return;
+        }
+    }
     singlePlayerNisNumber = nisNumber;
     nisNumber--;
     dbgAssertOrIgnore(nisNumber >= 0);
@@ -3420,9 +3559,15 @@ void singlePlayerStartNis(char *nisname, char *scriptname, bool32 centreMothersh
     {
         if (centreMothership)
         {
-            centreShipFound = nisShipStartPosition(&motherVector, &motherMatrix, thisNisHeader, (ShipRace)-1, Mothership, -1);
-            dbgAssertOrIgnore(universe.curPlayerPtr->PlayerMothership != NULL);
-            nisCentreShip = universe.curPlayerPtr->PlayerMothership;
+            if (universe.curPlayerPtr->PlayerMothership == NULL)
+            {
+                centreShipFound = FALSE;
+            }
+            else
+            {
+                centreShipFound = nisShipStartPosition(&motherVector, &motherMatrix, thisNisHeader, (ShipRace)-1, Mothership, -1);
+                nisCentreShip = universe.curPlayerPtr->PlayerMothership;
+            }
         }
     }
 
@@ -3845,11 +3990,43 @@ void singlePlayerStartGame(void)
     GetMissionsDirAndFile(spGetCurrentMission());
     levelInit(spMissionsDir,spMissionsFile);
     singlePlayerLevelLoaded();
+    if ((!campaignIsClassicActive() || spGetCurrentMission() > MISSION_1_KHARAK_SYSTEM) &&
+        universe.players[0].PlayerMothership == NULL)
+    {
+        Ship *ms;
+        GetStartPointPlayer(&startPoint);
+        ms = univAddShip(Mothership, universe.players[0].race, (vector *)&startPoint, &universe.players[0], 0);
+        if (ms != NULL)
+        {
+            gameStatsAddShip(ms, 0);
+            univRotateObjYaw(&ms->rotatable, DEG_TO_RAD(startPoint.w));
+            unitCapCreateShip(ms, &universe.players[0]);
+            universe.players[0].PlayerMothership = ms;
+        }
+        ccFocusOnPlayersMothership(&universe.mainCameraCommand, 0);
+    }
     singlePlayerKasMissionStart(spGetCurrentMission());
     GetStartPointPlayer(&startPoint);
-    
-    singlePlayerNISNamesGet(&nis, &script, &centre, spOldMissionNumber(spGetCurrentMission()));
-    singlePlayerStartNis(nis, script, centre, &startPoint);
+
+    if (editorIsActive())
+    {
+        return;
+    }
+
+    if (campaignIsClassicActive())
+    {
+        singlePlayerNISNamesGet(&nis, &script, &centre, spOldMissionNumber(spGetCurrentMission()));
+        singlePlayerStartNis(nis, script, centre, &startPoint);
+    }
+    else
+    {
+        const CampaignMissionDef *cm = campaignGetCurrentMission();
+        if (cm != NULL && cm->intro_nis_base[0] != '\0')
+        {
+            singlePlayerNISNamesGet(&nis, &script, &centre, 1);
+            singlePlayerStartNis(nis, script, centre, &startPoint);
+        }
+    }
 }
 
 void singlePlayerNextLevel(void)

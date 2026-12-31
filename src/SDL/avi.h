@@ -44,6 +44,7 @@ void aviIntroPlay(void);
 int aviGetSamples(void* pBuf, long* pNumSamples, long nBufSize);
 
 extern int aviIsPlaying;
+extern int aviDonePlaying;
 
 
 

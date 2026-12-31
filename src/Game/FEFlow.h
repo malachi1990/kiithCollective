@@ -152,6 +152,9 @@ typedef struct tagfibfileheader
     char identify[8];
     uword version;
     uword nScreens;
+#ifdef HW_PTR_64
+    udword pad64;
+#endif
 }
 fibfileheader;
 
@@ -211,6 +214,14 @@ typedef struct tagfeatom
 featom;
 
 #ifdef HW_PTR_64
+typedef struct tagfibfileheader_disk
+{
+    char identify[8];
+    uword version;
+    uword nScreens;
+}
+fibfileheader_disk;
+
 typedef struct tagfescreen_disk
 {
     udword name;   // *                              //name of screen for link purposes
@@ -323,7 +334,7 @@ extern bool32 fetEnableTextures;
 =============================================================================*/
 //you should always compare control names using this macro as they may
 //not always be character strings
-#define feNamesEqual(a, b)  (!strcmp((a), (b)))
+#define feNamesEqual(a, b)  ((a) != NULL && (b) != NULL && !strcmp((a), (b)))
 
 /*=============================================================================
     Macros:
@@ -358,6 +369,7 @@ void feFunctionExecute(char *name, featom *atom, bool32 firstcall);
 
 //load in a front end screen
 fibfileheader *feScreensLoad(char *fileName);
+fibfileheader *feScreensLoadText(char *fileName);
 sdword feScreensDelete(fibfileheader *screens);
 
 //execute a screen

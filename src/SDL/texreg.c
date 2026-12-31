@@ -26,6 +26,11 @@
 #include "HorseRace.h"
 
 #include "Universe.h"
+#include "stb_image.h"
+#include "CRC32.h"
+#ifndef _WIN32
+#include <strings.h>
+#endif
 
 #ifdef _MSC_VER
 #define strcasecmp _stricmp
@@ -564,7 +569,17 @@ sdword trColorsIndexAlloc(trcolorinfo *info, sdword textureIndex)
         }
     }
     //no slot found, allocate a new one
-    dbgAssertOrIgnore(reg->nPalettes < TR_NumPalettesPerTexture);   //make sure there is room
+    if (reg->nPalettes >= TR_NumPalettesPerTexture)
+    {
+        /* When switching/reloading maps with different team colors, stale palette
+         * entries can fill all TR_NumPalettesPerTexture slots; reuse the last slot
+         * instead of overflowing or aborting. */
+        dbgMessagef("WARNING: trColorsIndexAlloc: texture %d '%s' exceeded %d palettes; reusing last slot",
+                    textureIndex, reg->fileName, TR_NumPalettesPerTexture);
+        textureColor = trColorInfosPointer(textureIndex) + (TR_NumPalettesPerTexture - 1);
+        *textureColor = *info;
+        return(TR_NumPalettesPerTexture - 1);
+    }
     *textureColor = *info;                                  //put the color into the last slot
     reg->nPalettes++;                                       //one more palette now
     return(reg->nPalettes - 1);
@@ -1222,7 +1237,10 @@ udword trPalettedTextureCreate(ubyte *data, color *palette, sdword width, sdword
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
     glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    if (glGenerateMipmap != NULL)
+    {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
     
     if (tempData != NULL)
     {
@@ -1301,7 +1319,10 @@ udword trRGBTextureCreate(color *data, sdword width, sdword height, bool32 useAl
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
     glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    if (glGenerateMipmap != NULL)
+    {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
     
     if (tempData != NULL)
     {
@@ -1327,7 +1348,10 @@ void trRGBTextureUpdate(udword handle, color *data, sdword width, sdword height)
 
     glTexImage2D(GL_TEXTURE_2D, 0, TR_RGBType, width,       //create the GL texture object
                  height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    if (glGenerateMipmap != NULL)
+    {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
 }
 /*-----------------------------------------------------------------------------
     Name        : trRGBTextureDelete
@@ -1433,6 +1457,10 @@ color *trImageScale(color *data, sdword width, sdword height, sdword newWidth, s
     sdword index, scaleX, scaleY;
     udword accumulator, srcY;
 
+    if (data == NULL)
+    {
+        return NULL;
+    }
     dbgAssertOrIgnore(newWidth <= width && newHeight <= height);    //verify the preconditions
     dbgAssertOrIgnore(newWidth >= TR_MinimumSizeX && newHeight >= TR_MinimumSizeY);
     if (newWidth == width && newHeight == height)
@@ -1541,9 +1569,109 @@ lifheader* tr64LifAdjustLoad(lifheader_disk *oldHeader, sdword oldLength)
     Return      : pointer to the header of newly allocated file.
     Note        : the header of this image can be memfreed as it's all 1 big block
 ----------------------------------------------------------------------------*/
+lifheader *trImageBufferToLIF(const ubyte *fileBytes, sdword byteLen, udword memFlags)
+{
+    int w = 0, h = 0, comp = 0;
+    unsigned char *rgba;
+    size_t pixelBytes;
+    lifheader *hdr;
+    bool32 hasAlpha = FALSE;
+    int i, totalPx;
+
+    if (fileBytes == NULL || byteLen <= 0)
+    {
+        return NULL;
+    }
+
+    rgba = stbi_load_from_memory(fileBytes, byteLen, &w, &h, &comp, 4);
+    if (rgba == NULL || w <= 0 || h <= 0)
+    {
+        if (rgba != NULL)
+        {
+            stbi_image_free(rgba);
+        }
+        return NULL;
+    }
+
+    totalPx = w * h;
+    for (i = 0; i < totalPx; i++)
+    {
+        if (rgba[i * 4 + 3] < 255)
+        {
+            hasAlpha = TRUE;
+            break;
+        }
+    }
+
+    pixelBytes = (size_t)w * (size_t)h * 4u;
+    hdr = (lifheader *)memAlloc((sdword)(sizeof(lifheader) + pixelBytes), "png/tga lif", memFlags);
+    memset(hdr, 0, sizeof(lifheader));
+    strcpy(hdr->ident, LIF_FileIdentifier);
+    hdr->version = LIF_FileVersion;
+    hdr->flags = hasAlpha ? TRF_Alpha : 0;
+    hdr->width = w;
+    hdr->height = h;
+    hdr->data = (ubyte *)(hdr + 1);
+    memcpy(hdr->data, rgba, pixelBytes);
+    hdr->imageCRC = crc32Compute(hdr->data, (unsigned int)pixelBytes);
+
+    stbi_image_free(rgba);
+    return hdr;
+}
+
+static bool32 trHasImageExtension(const char *fileName)
+{
+    const char *dot = strrchr(fileName, '.');
+    if (dot == NULL)
+    {
+        return FALSE;
+    }
+    return (strcasecmp(dot, ".png") == 0 || strcasecmp(dot, ".tga") == 0);
+}
+
 lifheader *trLIFFileLoad(char *fileName, udword flags)
 {
     lifheader *newHeader;
+
+    if (fileName != NULL)
+    {
+        if (trHasImageExtension(fileName))
+        {
+            ubyte *rawBytes = NULL;
+            sdword rawLen = fileLoadAlloc(fileName, (void **)&rawBytes, flags);
+            newHeader = trImageBufferToLIF(rawBytes, rawLen, flags);
+            memFree(rawBytes);
+            if (newHeader != NULL)
+            {
+                return newHeader;
+            }
+        }
+        else
+        {
+            const char *dot = strrchr(fileName, '.');
+            if (dot != NULL && strcasecmp(dot, ".lif") == 0)
+            {
+                char pngCandidate[PATH_MAX];
+                size_t stemLen = (size_t)(dot - fileName);
+                if (stemLen + 5 < sizeof(pngCandidate))
+                {
+                    memcpy(pngCandidate, fileName, stemLen);
+                    strcpy(pngCandidate + stemLen, ".png");
+                    if (fileExists(pngCandidate, 0))
+                    {
+                        ubyte *rawBytes = NULL;
+                        sdword rawLen = fileLoadAlloc(pngCandidate, (void **)&rawBytes, flags);
+                        newHeader = trImageBufferToLIF(rawBytes, rawLen, flags);
+                        memFree(rawBytes);
+                        if (newHeader != NULL)
+                        {
+                            return newHeader;
+                        }
+                    }
+                }
+            }
+        }
+    }
 
 #ifdef HW_PTR_64
     sdword loadLength= 0;
@@ -1618,6 +1746,10 @@ ubyte *trImageScaleIndexed(ubyte *data, sdword width, sdword height, sdword newW
     ubyte *newBuffer;
     sdword index, scaleX, scaleY;
 
+    if (data == NULL)
+    {
+        return NULL;
+    }
     dbgAssertOrIgnore(newWidth <= width && newHeight <= height);    //verify the preconditions
     dbgAssertOrIgnore(newWidth >= TR_MinimumSizeX && newHeight >= TR_MinimumSizeY);
     dbgAssertOrIgnore(bitNumberSet(width, 16) == 1 && bitNumberSet(height, 16) == 1);
@@ -1755,7 +1887,7 @@ void trBufferColorRGB(color *dest, color *source,
         redSource = colUbyteToReal(colRed(*source));
         greenSource = colUbyteToReal(colGreen(*source));
         blueSource = colUbyteToReal(colBlue(*source));
-        if (bitTest(flags, TRF_TeamColor0))
+        if (bitTest(flags, TRF_TeamColor0) && teamEffect0 != NULL)
         {
             effectReal0 = min(1.0f, colUbyteToReal(*teamEffect0) * effectScalar0);
         }
@@ -1763,7 +1895,7 @@ void trBufferColorRGB(color *dest, color *source,
         {
             effectReal0 = 0.0f;
         }
-        if (bitTest(flags, TRF_TeamColor1))
+        if (bitTest(flags, TRF_TeamColor1) && teamEffect1 != NULL)
         {
             effectReal1 = min(1.0f, colUbyteToReal(*teamEffect1) * effectScalar1);
         }
@@ -1784,8 +1916,14 @@ void trBufferColorRGB(color *dest, color *source,
         size--;
         dest++;
         source++;
-        teamEffect0++;
-        teamEffect1++;
+        if (teamEffect0 != NULL)
+        {
+            teamEffect0++;
+        }
+        if (teamEffect1 != NULL)
+        {
+            teamEffect1++;
+        }
     }
 }
 
@@ -2098,8 +2236,12 @@ alreadyFoundPalette:;
 #endif
                 //scale the texture down
                 colorData = trImageScale((color *)lifFile->data, reg->diskWidth, reg->diskHeight, reg->scaledWidth, reg->scaledHeight, FALSE);
-                scaledTeam0 = trImageScaleIndexed(lifFile->teamEffect0, reg->diskWidth, reg->diskHeight, reg->scaledWidth, reg->scaledHeight, FALSE);
-                scaledTeam1 = trImageScaleIndexed(lifFile->teamEffect1, reg->diskWidth, reg->diskHeight, reg->scaledWidth, reg->scaledHeight, FALSE);
+                scaledTeam0 = (lifFile->teamEffect0 != NULL)
+                    ? trImageScaleIndexed(lifFile->teamEffect0, reg->diskWidth, reg->diskHeight, reg->scaledWidth, reg->scaledHeight, FALSE)
+                    : NULL;
+                scaledTeam1 = (lifFile->teamEffect1 != NULL)
+                    ? trImageScaleIndexed(lifFile->teamEffect1, reg->diskWidth, reg->diskHeight, reg->scaledWidth, reg->scaledHeight, FALSE)
+                    : NULL;
                 //duplicate and blend the texture for the different teams
                 if (colorInfo != NULL)
                 {
@@ -2148,8 +2290,14 @@ alreadyFoundPalette:;
                         trRGBTextureCreate(colorData, reg->scaledWidth, reg->scaledHeight, bitTest(reg->flags, TRF_Alpha));
                 }
                 //free the no longer needed texture
-                memFree(scaledTeam0);
-                memFree(scaledTeam1);
+                if (scaledTeam0 != NULL)
+                {
+                    memFree(scaledTeam0);
+                }
+                if (scaledTeam1 != NULL)
+                {
+                    memFree(scaledTeam1);
+                }
                 memFree(colorData);
             }
             trClearPending(sortList->textureList[index]);
@@ -2837,6 +2985,49 @@ bool32 trLiFMeasure(char *fileName, sdword *width, sdword *height, udword *flags
     filehandle handle;
     lifheader header;
 
+    if (fileName != NULL)
+    {
+        const char *dot = strrchr(fileName, '.');
+        char imgPath[PATH_MAX];
+        bool32 tryImg = FALSE;
+        if (trHasImageExtension(fileName) && fileExists(fileName, 0))
+        {
+            snprintf(imgPath, sizeof(imgPath), "%s", fileName);
+            tryImg = TRUE;
+        }
+        else if (dot != NULL && strcasecmp(dot, ".lif") == 0)
+        {
+            size_t stemLen = (size_t)(dot - fileName);
+            if (stemLen + 5 < sizeof(imgPath))
+            {
+                memcpy(imgPath, fileName, stemLen);
+                strcpy(imgPath + stemLen, ".png");
+                if (fileExists(imgPath, FF_IgnoreBIG))
+                {
+                    tryImg = TRUE;
+                }
+            }
+        }
+        if (tryImg)
+        {
+            ubyte *rawBytes = NULL;
+            sdword rawLen = fileLoadAlloc(imgPath, (void **)&rawBytes, 0);
+            int iw = 0, ih = 0, icomp = 0;
+            if (rawBytes != NULL && rawLen > 0 && stbi_info_from_memory(rawBytes, rawLen, &iw, &ih, &icomp))
+            {
+                memFree(rawBytes);
+                *width = (sdword)iw;
+                *height = (sdword)ih;
+                *flags = (icomp == 4) ? TRF_Alpha : 0;
+                return TRUE;
+            }
+            if (rawBytes != NULL)
+            {
+                memFree(rawBytes);
+            }
+        }
+    }
+
     if (!fileExists(fileName, 0))
     {
         return(FALSE);
@@ -3108,7 +3299,11 @@ abortloading:
     trSizeSortLength = 0;
     trCurrentHandle = TR_Invalid;
 #if MEM_ANALYSIS
-    memAnalysisCreate();
+    /* Avoid dumping full heap analysis to disk on every interactive live-editor refresh. */
+    if (hrRunning)
+    {
+        memAnalysisCreate();
+    }
 #endif
 
 #if TR_TEXTURE_USAGE
@@ -3787,7 +3982,10 @@ void trNoPalTexImage(ubyte* data, ubyte* palette, sdword width, sdword height)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
     glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    if (glGenerateMipmap != NULL)
+    {
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
     
     memFree(rgba);
 

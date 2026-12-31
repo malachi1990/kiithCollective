@@ -1166,11 +1166,16 @@ void HorseRaceBeginBar(uword barnum)
     lasttime = 0.0f;
 //    if(utyTeaserHeader) return;
 
+    if (!hrRunning)
+    {
+        return;
+    }
+
     if(JustInit)
     {
         JustInit = FALSE;
     }
-    else
+    else if (localbar + 1 < MAX_POSSIBLE_NUM_BARS)
     {
         localbar++;
     }
@@ -1208,6 +1213,11 @@ void hrUncleanDecorative(void)
 void horseRaceRender(void)
 {
     SDL_Event e;
+
+    if (!hrRunning || horseCrapRegion.child == NULL)
+    {
+        return;
+    }
 
     regRenderEventIndex = 0;
 
@@ -1415,13 +1425,22 @@ real32 horseRaceGetPacketPercent(real32 barPercent)
 {
     real32 percent=0.0f;
     sdword i;
-    for(i=0;i<localbar;i++)
+    sdword clampedBar = localbar;
+    if (clampedBar < 0)
+    {
+        return 0.0f;
+    }
+    if (clampedBar >= MAX_POSSIBLE_NUM_BARS)
+    {
+        clampedBar = MAX_POSSIBLE_NUM_BARS - 1;
+    }
+    for(i=0;i<clampedBar;i++)
     {
         //add previous bar percentiles...
         percent += horseBarInfo.perc[i];
     }
     //add on current bars contribution scaled by appropriate ammount
-    percent += barPercent*horseBarInfo.perc[localbar];
+    percent += barPercent*horseBarInfo.perc[clampedBar];
     return percent;
 }
 
@@ -1435,6 +1454,11 @@ bool32 HorseRaceNext(real32 percent)
     bool32 sendhrpackethack = FALSE;
 //    static real32 lastper = 0.0f;
     static sdword modulusCounter = 0;
+
+    if (!hrRunning)
+    {
+        return FALSE;
+    }
 
     if (percent > 1.0f) percent = 1.0f;
 //    if(utyTeaserHeader)  return TRUE;

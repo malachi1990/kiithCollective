@@ -8,6 +8,7 @@
 
 #include "SaveGame.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "AIPlayer.h"
@@ -62,6 +63,7 @@ sdword saveGameVersionNumber = 0;
 sdword supportedVersionNumbers[] = {
     SAVE_VERSION_NUMBER_HWSDL_1,
     SAVE_VERSION_NUMBER_HWSDL_2,
+    SAVE_VERSION_NUMBER_HWSDL_3,
 };
 
 /*=============================================================================
@@ -489,6 +491,7 @@ void LoadMissionNumber(void)
             break;
         
         case SAVE_VERSION_NUMBER_HWSDL_2:
+        case SAVE_VERSION_NUMBER_HWSDL_3:
             // use mission value as-is; it's a MissionEnum
             saveGameMissionEnum = (MissionEnum) saveGameMissionReference;
             break;
@@ -2452,11 +2455,19 @@ Derelict *LoadDerelict(SaveChunk *chunk)
 {
     Derelict *derelict;
 
-    VerifyChunk(chunk,BASIC_STRUCTURE|SAVE_SPACEOBJ|OBJ_DerelictType,sizeof(Derelict));
+    VerifyChunkNoSize(chunk,BASIC_STRUCTURE|SAVE_SPACEOBJ|OBJ_DerelictType);
+    dbgAssertOrIgnore(
+        chunk->contentsSize == (sdword)sizeof(Derelict) ||
+        (saveGameVersionNumber < SAVE_VERSION_NUMBER_HWSDL_3 &&
+         chunk->contentsSize == (sdword)offsetof(Derelict, renderScale)));
 
     derelict = memAlloc(sizeof(Derelict),"Derelict",NonVolatile);
 
     memcpy(derelict,chunkContents(chunk),chunk->contentsSize);
+    if (saveGameVersionNumber < SAVE_VERSION_NUMBER_HWSDL_3)
+    {
+        derelict->renderScale = 1.0f;
+    }
 
     memFree(chunk);
 

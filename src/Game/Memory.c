@@ -2193,6 +2193,16 @@ char *memStrncpy(char *dest, char *source, sdword count)
 {
     char *destStart = dest;
 
+    if (dest == NULL || count <= 0)
+    {
+        return dest;
+    }
+    if (source == NULL)
+    {
+        *dest = '\0';
+        return dest;
+    }
+
     while (1)
     {
         if (count == 1/* && *(source + 1) != 0*/)

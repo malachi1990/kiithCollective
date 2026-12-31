@@ -18,6 +18,12 @@
 #include "main.h"
 #include "mainrgn.h"
 #include "Memory.h"
+#include "ModManager.h"
+#ifndef _WIN32
+#include <strings.h>
+#else
+#define strcasecmp _stricmp
+#endif
 #include "mouse.h"
 #include "NIS.h"
 #include "prim2d.h"
@@ -153,6 +159,11 @@ void uicTestTextEntry(char *name, featom *atom)
 void feFunctionExecute(char *name, featom *atom, bool32 firstcall)
 {
     sdword index;
+
+    if (name == NULL || name[0] == '\0')
+    {
+        return;
+    }
 
     for (index = 0; index < feCallbackIndex; index++)
     {                                                       //search all function callbacks
@@ -845,6 +856,11 @@ fedrawfunction feDrawCallbackFind(char *name)
 {
     sdword index;
 
+    if (name == NULL || name[0] == '\0')
+    {
+        return(NULL);
+    }
+
     for (index = 0; index < feDrawCallbackIndex; index++)
     {
         if (feNamesEqual(name, feDrawCallback[index].name))
@@ -1072,17 +1088,13 @@ sdword feFindChildrenInner(regionhandle region) {
                     child->previous = NULL;
                     child->next = NULL;
 
-                    // add child to children
+                    // prepend child to children so LIFO regFunctionsDraw renders back-to-front
                     if (region->child == NULL) {
                         region->child = child;
                     } else {
-                        regionhandle sibling;
-                        for (sibling = region->child; sibling->next != NULL;) {
-                            sibling = sibling->next;
-                        }
-
-                        sibling->next = child;
-                        child->previous = sibling;
+                        child->next = region->child;
+                        region->child->previous = child;
+                        region->child = child;
                     }
 
                     // re-parent
@@ -1211,6 +1223,9 @@ regionhandle feRegionsAdd(regionhandle parent, fescreen *screen, bool32 moveToFr
 
 //    bitSet(atom->flags,FAF_UseAlpha);
 
+    /* Always draw the base region (feBaseRegionDraw already checks
+     * FAF_ContentsVisible and FAF_BorderVisible). Suppressing it on FAF_Hidden
+     * hid the main game OSD/TaskBar black backdrop. */
     regDrawFunctionSet(baseRegion, feBaseRegionDraw);
 
     baseRegion->drawstyle[0] = atom->drawstyle[0];
@@ -1234,6 +1249,10 @@ regionhandle feRegionsAdd(regionhandle parent, fescreen *screen, bool32 moveToFr
         {
             /* atom->region = NULL; */                            //assume no region for this atom
             case FA_UserRegion:                             //named old user region
+                if (atom->name == NULL || atom->name[0] == '\0')
+                {
+                    goto static_rectangle_region;
+                }
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
@@ -1403,6 +1422,7 @@ regionhandle feRegionsAdd(regionhandle parent, fescreen *screen, bool32 moveToFr
 
                 break;
             default://!!! for now, default to plain rectangles
+            static_rectangle_region:
                 region = regChildAlloc(baseRegion, (smemsize)atom, atom->x, atom->y,
                                atom->width, atom->height, 0, 0);
                 atom->region = (void*)region;
@@ -1415,8 +1435,6 @@ regionhandle feRegionsAdd(regionhandle parent, fescreen *screen, bool32 moveToFr
                 {
                     regDrawFunctionSet(region, feStaticRectangleDraw);
                 }
-//                region->drawstyle[0] = atom->drawstyle[0];
-//                region->drawstyle[1] = atom->drawstyle[1];
                 break;
 //#if FEF_VERBOSE_LEVEL >= 1
 //            default:
@@ -1744,15 +1762,15 @@ void feScreensLoadAndConvertTo64Bit(char *fileName, void** loadAddress)
     header = oldptr = oldrootptr;
   
 
-    oldfescreen = (fescreen_disk *)((ubyte *)oldrootptr + sizeof(fibfileheader));
+    oldfescreen = (fescreen_disk *)((ubyte *)oldrootptr + sizeof(fibfileheader_disk));
   
 //    newfescreen = newptr = newrootptr = malloc(sizeof(fescreen) * header->nScreens);
-    newrootptr = memAlloc(2* oldlength, "feflow 64bit conversion", 0); 
+    newrootptr = memAlloc(2* oldlength + (sdword)sizeof(fibfileheader), "feflow 64bit conversion", 0); 
     newfescreen = (fescreen *)((ubyte *)newrootptr + sizeof(fibfileheader));
 
     newptr = (ubyte *)newrootptr + sizeof(fibfileheader) + (sizeof(fescreen) * header->nScreens);
-    memset(newrootptr, 0,2*oldlength);
-    memcpy(newrootptr, oldrootptr, sizeof(fibfileheader));
+    memset(newrootptr, 0, 2*oldlength + sizeof(fibfileheader));
+    memcpy(newrootptr, oldrootptr, sizeof(fibfileheader_disk));
 
     for (i = 0; i<header->nScreens; i++, oldfescreen++, newfescreen++){
       newfescreen->name = (char *)((Uint64)newptr - (Uint64)newrootptr );
@@ -1839,7 +1857,7 @@ void feScreensLoadAndConvertTo64Bit(char *fileName, void** loadAddress)
     }
 
     newfescreen=newrootptr;
-    oldfescreen = (fescreen_disk *)((ubyte *)oldrootptr + sizeof(fibfileheader));
+    oldfescreen = (fescreen_disk *)((ubyte *)oldrootptr + sizeof(fibfileheader_disk));
 
     oldfelink = (struct tagfelink_disk *)((ubyte *)oldrootptr + (Uint64)oldfescreen->links);
     newfelink = (struct tagfelink*) newptr;
@@ -1862,6 +1880,81 @@ void feScreensLoadAndConvertTo64Bit(char *fileName, void** loadAddress)
     Outputs     : allocates and loads entire file.  Pointers fized up.
     Return      : pointer to the header newly loaded.
 ----------------------------------------------------------------------------*/
+fibfileheader *feScreensLoadText(char *fileName)
+{
+    ubyte *rawBytes = NULL;
+    sdword rawLen;
+    char *textBuf;
+    fibfileheader *header;
+    fescreen *screen;
+    sdword screenIndex, index;
+
+    rawLen = fileLoadAlloc(fileName, (void **)&rawBytes, NonVolatile);
+    if (rawLen <= 0 || rawBytes == NULL)
+    {
+        return NULL;
+    }
+    textBuf = (char *)memAlloc(rawLen + 1, "fetext tmp", 0);
+    memcpy(textBuf, rawBytes, (size_t)rawLen);
+    textBuf[rawLen] = '\0';
+    memFree(rawBytes);
+
+    header = feParseTextScreens(textBuf);
+    memFree(textBuf);
+    if (header == NULL)
+    {
+        return NULL;
+    }
+
+    screen = (fescreen *)((ubyte *)header + sizeof(fibfileheader));
+    for (screenIndex = 0; screenIndex < header->nScreens; screenIndex++, screen++)
+    {
+        bool32 menuItemsPresent = FALSE;
+        for (index = 0; index < screen->nAtoms; index++)
+        {
+            if (screen->atoms[index].type == FA_MenuItem)
+            {
+                menuItemsPresent = TRUE;
+            }
+        }
+        for (index = 0; index < screen->nAtoms; index++)
+        {
+            featom *atom = &screen->atoms[index];
+            atom->region = NULL;
+            if (!menuItemsPresent)
+            {
+                if (bitTest(atom->flags, FAF_Background))
+                {
+                    feResRescaleBackground(atom);
+                }
+                else
+                {
+                    if (!feAtomOnScreen(atom))
+                    {
+                        bitSet(atom->flags, FAF_Hidden);
+                    }
+                    atom->x = feResRepositionCentredX(atom->x);
+                    atom->y = feResRepositionCentredY(atom->y);
+                }
+            }
+            if (atom->pData != NULL && atom->type != FA_RadioButton && !bitTest(atom->flags, FAF_Bitmap))
+            {
+                atom->type = FA_StaticText;
+            }
+            if (atom->type == FA_StaticText)
+            {
+                if (atom->attribs != NULL)
+                {
+                    atom->attribs = (ubyte *)frFontRegister((char *)atom->attribs);
+                }
+
+            }
+        }
+        feScreenEntryAdd(screen);
+    }
+    return header;
+}
+
 fibfileheader *feScreensLoad(char *fileName)
 {
     ubyte *loadAddress;
@@ -1869,6 +1962,33 @@ fibfileheader *feScreensLoad(char *fileName)
     fescreen *screen;
     sdword screenIndex, index;
     bool32 menuItemsPresent;
+
+    if (fileName != NULL)
+    {
+        const char *dot = strrchr(fileName, '.');
+        if (dot != NULL && (strcasecmp(dot, ".fescreen") == 0 || strcasecmp(dot, ".toml") == 0))
+        {
+            return feScreensLoadText(fileName);
+        }
+        if (dot != NULL && strcasecmp(dot, ".fib") == 0)
+        {
+            char textCandidate[PATH_MAX];
+            size_t stemLen = (size_t)(dot - fileName);
+            if (stemLen + 10 < sizeof(textCandidate))
+            {
+                memcpy(textCandidate, fileName, stemLen);
+                strcpy(textCandidate + stemLen, ".fescreen");
+                if (fileExists(textCandidate, FF_IgnoreBIG))
+                {
+                    fibfileheader *overrideHdr = feScreensLoadText(textCandidate);
+                    if (overrideHdr != NULL)
+                    {
+                        return overrideHdr;
+                    }
+                }
+            }
+        }
+    }
 
 #ifdef HW_PTR_64
     feScreensLoadAndConvertTo64Bit(fileName, (void **)&loadAddress);

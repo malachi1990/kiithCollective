@@ -97,6 +97,7 @@ extern bool32 mainAllowPacking;
 extern bool32 mainOnlyPacking;
 
 extern bool32 fullScreen;
+extern sdword mainDisplayIndex;
 
 extern bool32 enableAVI;
 

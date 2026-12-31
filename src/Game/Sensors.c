@@ -349,6 +349,15 @@ ubyte smDerelictTypeMesh[NUM_DERELICTTYPES] =
     0,                                          //M13PanelC
                                                     //hyperspace gate dummy derelict
     0,                                          //HyperspaceGate
+                                                    //ringed & solar-system background planets
+    0,                                          //Saturn
+    0,                                          //Neptune
+    0,                                          //Mercury
+    0,                                          //Venus
+    0,                                          //Earth
+    0,                                          //Mars
+    0,                                          //Jupiter
+    0,                                          //Uranus
 
 };
 
@@ -2253,7 +2262,11 @@ void smSensorsCloseForGood(void)
         tutGameMessage("Game_SensorsClose");
     }
     mrRenderMainScreen = TRUE;
-    feScreenDelete(smBaseRegion);
+    if (smBaseRegion != NULL)
+    {
+        feScreenDelete(smBaseRegion);
+        smBaseRegion = NULL;
+    }
 //    bobListDelete(&smBlobList);
 //    glClearColor( 0.0f, 0.0f, 0.0f, 1.0f );
     rndSetClearColor(colRGBA(colRed(universe.backgroundColor),
@@ -2262,10 +2275,10 @@ void smSensorsCloseForGood(void)
                              255));
     smSensorsActive = FALSE;
     universe.dontUpdateRenderList = FALSE;
-    if (smScrollListLeft) memFree(smScrollListLeft);
-    if (smScrollListRight) memFree(smScrollListRight);
-    if (smScrollListTop) memFree(smScrollListTop);
-    if (smScrollListBottom) memFree(smScrollListBottom);
+    if (smScrollListLeft) { memFree(smScrollListLeft); smScrollListLeft = NULL; }
+    if (smScrollListRight) { memFree(smScrollListRight); smScrollListRight = NULL; }
+    if (smScrollListTop) { memFree(smScrollListTop); smScrollListTop = NULL; }
+    if (smScrollListBottom) { memFree(smScrollListBottom); smScrollListBottom = NULL; }
     universe.mainCameraCommand.actualcamera.ignoreZoom = FALSE;
     mouseCursorShow();
     mrHoldLeft = mrHoldRight = mrNULL;
@@ -3080,21 +3093,8 @@ void smViewportRender(featom *atom, regionhandle region)
     lightSetLighting();
     rndLightingEnable(TRUE);
 
-    //render all worlds in the universe
-    for (index = 0; index < UNIV_NUMBER_WORLDS; index++)
-    {
-        if (universe.world[index] != NULL)
-        {
-            if (universe.world[index]->header.objtype == OBJ_DerelictType)
-            {
-                rndRenderAHomeworld(&smCamera, universe.world[index]);
-            }
-        }
-        else
-        {
-            break;
-        }
-    }
+    //render all worlds in the universe (unlimited worldRender derelicts)
+    rndRenderAllWorlds(&smCamera, FALSE);
 
     //update and draw all the sensors manager blobs
     smRenderCount++;
@@ -4009,9 +4009,8 @@ void smSensorsBegin(char *name, featom *atom)
     screen = feScreenFind(screenName);
     smBaseRegion = baseRegion = feScreenStart(ghMainRegion, screenName);
     //now find the user region the sensors manager is rendered in
-    reg = baseRegion->child;
     smViewportRegion = NULL;
-    for (index = 1; index < screen->nAtoms; index++)
+    for (reg = baseRegion->child; reg != NULL; reg = reg->next)
     {
 //        reg = (regionhandle)screen->atoms[index].region;
         regVerify(reg);
@@ -4025,7 +4024,6 @@ void smSensorsBegin(char *name, featom *atom)
             smViewportRegion = reg;                         //this must be the region
             break;
         }
-        reg = reg->next;
     }
     dbgAssertOrIgnore(smViewportRegion != NULL);
     regFunctionSet(smViewportRegion, (regionfunction) smViewportProcess);
@@ -4041,12 +4039,11 @@ void smSensorsBegin(char *name, featom *atom)
     */
     //now let's go through all the regions and build lists of regions outside the
     //main viewport.  These regions are to scroll onto the screen during the zoom.
-    reg = baseRegion->child;
     smScrollListTop = smScrollListLeft = smScrollListRight = smScrollListBottom = NULL;
     smScrollCountLeft = smScrollCountTop = smScrollCountRight = smScrollCountBottom = 0;
     smScrollDistLeft = smScrollDistTop = smScrollDistRight = smScrollDistBottom = 0;
     smScrollLeft = smScrollTop = smScrollRight = smScrollBottom = 0;
-    for (index = 1; index < screen->nAtoms; index++, reg = reg->next)
+    for (reg = baseRegion->child; reg != NULL; reg = reg->next)
     {
 //        reg = (regionhandle)screen->atoms[index].region;
         regVerify(reg);
@@ -4092,9 +4089,8 @@ void smSensorsBegin(char *name, featom *atom)
     }
     for (index = 0; index < smScrollCountTop; index++)
     {
-        if (smFleetIntel && index == smScrollCountTop - 1)
-        {                                                   //consider the last region as a letterbox bar
-            dbgAssertOrIgnore(smScrollListTop[index]->drawFunction == feStaticRectangleDraw);
+        if (smFleetIntel && smScrollListTop[index]->drawFunction == feStaticRectangleDraw)
+        {                                                   //consider static rectangle region as a letterbox bar
             diff = smScrollListTop[index]->rect.y1 - smScrollListTop[index]->rect.y0;
             diff = (diff) * MAIN_WindowHeight / 480 - diff;
             smScrollListTop[index]->rect.y1 += diff;
@@ -4109,9 +4105,8 @@ void smSensorsBegin(char *name, featom *atom)
     }
     for (index = 0; index < smScrollCountBottom; index++)
     {
-        if (smFleetIntel && index == smScrollCountBottom - 1)
-        {                                                   //consider the last region as a letterbox bar
-            dbgAssertOrIgnore(smScrollListBottom[index]->drawFunction == feStaticRectangleDraw);
+        if (smFleetIntel && smScrollListBottom[index]->drawFunction == feStaticRectangleDraw)
+        {                                                   //consider static rectangle region as a letterbox bar
             diff = smScrollListBottom[index]->rect.y1 - smScrollListBottom[index]->rect.y0;
             diff = (diff) * MAIN_WindowHeight / 480 - diff;
             smScrollListBottom[index]->rect.y0 -= diff;

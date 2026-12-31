@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "ClassDefs.h"
+#include "Faction.h"
 #include "StatScript.h"
 #include "StringSupport.h"
 
@@ -270,6 +271,14 @@ static NumStrXlate derelicttypeinfo[] =
     { (uword)M13PanelB,                     "M13PanelB"},
     { (uword)M13PanelC,                     "M13PanelC"},
     { (uword)HyperspaceGate,                "HyperspaceGate"},
+    { (uword)Saturn,                        "Saturn"},
+    { (uword)Neptune,                       "Neptune"},
+    { (uword)Mercury,                       "Mercury"},
+    { (uword)Venus,                         "Venus"},
+    { (uword)Earth,                         "Earth"},
+    { (uword)Mars,                          "Mars"},
+    { (uword)Jupiter,                       "Jupiter"},
+    { (uword)Uranus,                        "Uranus"},
     { 0,NULL }
 };
 
@@ -525,12 +534,30 @@ char *ShipClassToNiceStr(ShipClass shipclass)
 
 char *ShipRaceToStr(ShipRace shiprace)
 {
-    return NumToStr(shipraceinfo,(uword)shiprace);
+    char *res = NumToStr(shipraceinfo,(uword)shiprace);
+    if (res == NULL)
+    {
+        const FactionDef *f = factionGetById(shiprace);
+        if (f != NULL)
+        {
+            return (char *)f->internal_name;
+        }
+    }
+    return res;
 }
 
 char *ShipTypeToStr(ShipType shiptype)
 {
-    return NumToStr(shiptypeinfo,(uword)shiptype);
+    char *res = NumToStr(shiptypeinfo,(uword)shiptype);
+    if (res == NULL)
+    {
+        const char *dyn = shipRegistryGetName(shiptype);
+        if (dyn != NULL)
+        {
+            return (char *)dyn;
+        }
+    }
+    return res;
 }
 
 char *ShipStatToNiceStr(ShipStatsType stattype)
@@ -639,7 +666,16 @@ ShipClass StrToShipClass(char *str)
 
 ShipRace StrToShipRace(char *str)
 {
-    return StrToNum(shipraceinfo,str);
+    sdword base = StrToNum(shipraceinfo,str);
+    if (base == -1)
+    {
+        const FactionDef *f = factionFindBySlugOrName(str);
+        if (f != NULL)
+        {
+            return f->id;
+        }
+    }
+    return (ShipRace)base;
 }
 
 SpecialEffectType StrToEffectNum(char *str)
@@ -649,7 +685,12 @@ SpecialEffectType StrToEffectNum(char *str)
 
 ShipType StrToShipType(char *str)
 {
-    return StrToNum(shiptypeinfo,str);
+    sdword base = StrToNum(shiptypeinfo,str);
+    if (base == -1)
+    {
+        return shipRegistryFindByName(str);
+    }
+    return (ShipType)base;
 }
 
 AsteroidType StrToAsteroidType(char *str)

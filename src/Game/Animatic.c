@@ -354,6 +354,11 @@ void animAviDecode(sdword frame)
     subTitlesUpdate();
 }
 
+bool32 animHasPendingEvents(void)
+{
+    return (animScriptHeader != NULL && animCurrentEvent < animScriptHeader->nEvents) ? TRUE : FALSE;
+}
+
 /*-----------------------------------------------------------------------------
     Name        : animAviEnd
     Description : cleanup after playing a Avi video file as an animatic

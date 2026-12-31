@@ -1939,9 +1939,9 @@ int bigAddFile(char *bigFilename, char *filename, char *storedFilename, int optC
         newtoc.numFiles = oldtoc.numFiles+1;
         newtoc.flags = oldtoc.flags & (~BF_FLAG_TOC_SORTED);  // mark TOC as unsorted now
         newtoc.fileEntries = malloc(sizeof(bigTOCFileEntry)*(newtoc.numFiles));
-        memcpy(newtoc.fileEntries, oldtoc.fileEntries, sizeof(bigTOCFileEntry)*oldtoc.numFiles);
         if (oldtoc.numFiles)
         {
+            memcpy(newtoc.fileEntries, oldtoc.fileEntries, sizeof(bigTOCFileEntry)*oldtoc.numFiles);
             // offset each file data offset to make room for the TOCFileEntry
             for (i = 0; i < newtoc.numFiles-1; ++i)
             {

@@ -334,61 +334,132 @@ dbgMessagef("aviPlayLoop: numBytes= %d, width=%d height=%d", numBytes, pCodecCtx
 
     start_time = SDL_GetTicks();
 
-    while(av_read_frame(pFormatCtx, &packet)>=0) {
+    {
+        bool32 userSkipped = FALSE;
+        bool32 hasFrame = FALSE;
+
+        while (!userSkipped && av_read_frame(pFormatCtx, &packet) >= 0) {
 
 #if AVI_VERBOSE_LEVEL >= 9
 dbgMessagef("aviPlayLoop: stream_index=%d, videoStream=%d", packet.stream_index, videoStream);
 #endif
 
-// avcodec_decode_video has been depreciated in preference for avcodec_decode_video2
-//        avcodec_decode_video(pCodecCtx, pFrame, &frameFinished, packet.data, packet.size);
-        //avcodec_decode_video2(pCodecCtx, pFrame, &frameFinished, &packet);
-        avcodec_send_packet(pCodecCtx, &packet);
-        //avcodec_receive_frame(pCodecCtx, pFrame);
+            avcodec_send_packet(pCodecCtx, &packet);
 
-#if AVI_VERBOSE_LEVEL >= 100
-dbgMessagef("aviPlayLoop: frameFinished=%d  packet.data=%x   packet.size=%d ", frameFinished, packet.data, packet.size);
-#endif
+            while (avcodec_receive_frame(pCodecCtx, pFrame) == 0) {
 
+                sws_scale(
+                    img_convert_ctx,
+                    (ubyte const* const*)pFrame->data,
+                    pFrame->linesize,
+                    0,
+                    pCodecCtx->height,
+                    pPictureRGB->data,
+                    pPictureRGB->linesize
+                );
+                hasFrame = TRUE;
 
-        if(avcodec_receive_frame(pCodecCtx, pFrame)==0) {
+                animAviDecode(frame);
 
-            sws_scale(
-                img_convert_ctx,
-                (ubyte const* const*)pFrame->data,
-                pFrame->linesize,
-                0,
-                pCodecCtx->height,
-                pPictureRGB->data,
-                pPictureRGB->linesize
-            );
-            
-            animAviDecode(frame);
+                soundEventUpdate();
+                speechEventUpdate();   //Keep this it works. :)
+                rndClearToBlack();
 
-            soundEventUpdate();
-            speechEventUpdate();   //Keep this it works. :)
-            rndClearToBlack();
+                aviDisplayFrame(pPictureRGB, pCodecCtx->width, pCodecCtx->height);
 
-            aviDisplayFrame(pPictureRGB, pCodecCtx->width,pCodecCtx->height);
+                aviSubUpdate();
 
-            aviSubUpdate();
+                rndFlush();
 
-            rndFlush();
+                while (SDL_PollEvent(&e)) {
+                    if (e.type == SDL_KEYDOWN) {
+                        dbgMessage("Keyboard Event");
+                        userSkipped = TRUE;
+                        break;
+                    }
+                }
+                if (userSkipped) {
+                    break;
+                }
 
-            SDL_PollEvent(&e);
-            if(e.type == SDL_KEYDOWN){
-                dbgMessage("Keyboard Event");
-                break;
+                frame++;
+
+                // Videos are played at 15 fps, try to keep frames in sync to that
+                while (SDL_GetTicks() < (start_time + ((frame * 1000) / 15)))
+                    SDL_Delay(1);
             }
-
-            frame++;
-
-            // Videos are played at 15 fps, try to keep framse in sync to that
-            while (SDL_GetTicks() < (start_time + ((frame * 1000) / 15)))
-                SDL_Delay(1);
+            av_packet_unref(&packet);
         }
-        av_packet_unref(&packet);
 
+        /* Flush any buffered video frames at EOF */
+        if (!userSkipped) {
+            avcodec_send_packet(pCodecCtx, NULL);
+            while (!userSkipped && avcodec_receive_frame(pCodecCtx, pFrame) == 0) {
+                sws_scale(
+                    img_convert_ctx,
+                    (ubyte const* const*)pFrame->data,
+                    pFrame->linesize,
+                    0,
+                    pCodecCtx->height,
+                    pPictureRGB->data,
+                    pPictureRGB->linesize
+                );
+                hasFrame = TRUE;
+
+                animAviDecode(frame);
+                soundEventUpdate();
+                speechEventUpdate();
+                rndClearToBlack();
+                aviDisplayFrame(pPictureRGB, pCodecCtx->width, pCodecCtx->height);
+                aviSubUpdate();
+                rndFlush();
+
+                while (SDL_PollEvent(&e)) {
+                    if (e.type == SDL_KEYDOWN) {
+                        userSkipped = TRUE;
+                        break;
+                    }
+                }
+                if (userSkipped) {
+                    break;
+                }
+
+                frame++;
+                while (SDL_GetTicks() < (start_time + ((frame * 1000) / 15)))
+                    SDL_Delay(1);
+            }
+        }
+
+        /* Keep updating subtitles and audio after the final video frame until
+           any remaining animatic script events and narration finish playing. */
+        if (!userSkipped) {
+            Uint32 drainStart = SDL_GetTicks();
+            const Uint32 maxDrainMs = 15000;
+            while ((animHasPendingEvents() || speechEventIsActive()) &&
+                   (SDL_GetTicks() - drainStart) < maxDrainMs) {
+                animAviDecode(frame);
+                soundEventUpdate();
+                speechEventUpdate();
+                if (hasFrame) {
+                    rndClearToBlack();
+                    aviDisplayFrame(pPictureRGB, pCodecCtx->width, pCodecCtx->height);
+                    aviSubUpdate();
+                    rndFlush();
+                }
+                while (SDL_PollEvent(&e)) {
+                    if (e.type == SDL_KEYDOWN) {
+                        userSkipped = TRUE;
+                        break;
+                    }
+                }
+                if (userSkipped) {
+                    break;
+                }
+                frame++;
+                while (SDL_GetTicks() < (start_time + ((frame * 1000) / 15)))
+                    SDL_Delay(1);
+            }
+        }
     }
 
 #if AVI_VERBOSE_LEVEL >= 2
@@ -605,6 +676,7 @@ dbgMessage("aviPlay:Entering");
 
     aviStop();
     aviIsPlaying = FALSE;
+    aviDonePlaying = TRUE;
     
     return 1;
 }

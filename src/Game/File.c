@@ -16,6 +16,7 @@
 #include "File.h"
 #include "LZSS.h"
 #include "Memory.h"
+#include "ModManager.h"
 
 #ifdef _WIN32
     #define WIN32_LEAN_AND_MEAN
@@ -843,10 +844,19 @@ sdword fileLoadAlloc(char *_fileName, void **address, udword flags)
            bigFileIndex  = 0;
     sdword bigfileResult = 0;
 
+    char vfsResolved[PATH_MAX];
+    bool32 fromVfs = FALSE;
+
     dbgAssertOrIgnore(address != NULL);
 
+    if (!bitTest(flags, FF_CDROM|FF_UserSettingsPath|FF_IgnorePrepend|FF_WriteMode|FF_AppendMode) &&
+        vfsResolveReadPath(_fileName, vfsResolved, sizeof(vfsResolved)))
+    {
+        fromVfs = TRUE;
+    }
+
     //  try to load from bigfile
-    if (!IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))
+    if (!fromVfs && !IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))
     {
         if (bigFindFile(_fileName, &whereFound, &bigFileIndex))
         {
@@ -865,8 +875,15 @@ sdword fileLoadAlloc(char *_fileName, void **address, udword flags)
 
     // filesystem load
 
-    fileName = filePathPrepend(_fileName, flags);           //get full path
-    fileNameCorrectCase(fileName);
+    if (fromVfs)
+    {
+        fileName = vfsResolved;
+    }
+    else
+    {
+        fileName = filePathPrepend(_fileName, flags);           //get full path
+        fileNameCorrectCase(fileName);
+    }
 
     nameLength = strlen(fileName);                          //set memory name to the
     dbgAssertOrIgnore(nameLength > 1);                              //end of the filename if filename too long
@@ -938,8 +955,17 @@ sdword fileLoad(char *_fileName, void *address, udword flags)
            bigFileIndex  = 0;
     sdword bigfileResult = 0;
 
+    char vfsResolved[PATH_MAX];
+    bool32 fromVfs = FALSE;
+
+    if (!bitTest(flags, FF_CDROM|FF_UserSettingsPath|FF_IgnorePrepend|FF_WriteMode|FF_AppendMode) &&
+        vfsResolveReadPath(_fileName, vfsResolved, sizeof(vfsResolved)))
+    {
+        fromVfs = TRUE;
+    }
+
     //  try to load from bigfile
-    if (!IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))
+    if (!fromVfs && !IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))
     {
         if (bigFindFile(_fileName, &whereFound, &bigFileIndex))
         {
@@ -958,8 +984,15 @@ sdword fileLoad(char *_fileName, void *address, udword flags)
 
     // filesystem
 
-    fileName = filePathPrepend(_fileName, flags);            //get full path
-    fileNameCorrectCase(fileName);
+    if (fromVfs)
+    {
+        fileName = vfsResolved;
+    }
+    else
+    {
+        fileName = filePathPrepend(_fileName, flags);            //get full path
+        fileNameCorrectCase(fileName);
+    }
 
     length = fileSizeGet(_fileName, flags);                  //get length of file
 
@@ -1061,6 +1094,13 @@ bool32 fileExistsInBigFile(char *fileName) {
 ----------------------------------------------------------------------------*/
 bool32 fileExists(char *_fileName, udword flags) {
     char *fileName;
+    char vfsResolved[PATH_MAX];
+
+    if (!bitTest(flags, FF_CDROM|FF_UserSettingsPath|FF_IgnorePrepend|FF_WriteMode|FF_AppendMode) &&
+        vfsResolveReadPath(_fileName, vfsResolved, sizeof(vfsResolved)))
+    {
+        return TRUE;
+    }
 
     if (!IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))
     {
@@ -1095,8 +1135,16 @@ sdword fileSizeGet(char *_fileName, udword flags)
     FILE *file;
     sdword length;
     char *fileName;
+    char vfsResolved[PATH_MAX];
+    bool32 fromVfs = FALSE;
 
-    if (!IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))
+    if (!bitTest(flags, FF_CDROM|FF_UserSettingsPath|FF_IgnorePrepend|FF_WriteMode|FF_AppendMode) &&
+        vfsResolveReadPath(_fileName, vfsResolved, sizeof(vfsResolved)))
+    {
+        fromVfs = TRUE;
+    }
+
+    if (!fromVfs && !IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))
     {
         bigFileConfiguration *whereFound = NULL;
         udword fileIndex = 0;
@@ -1112,8 +1160,15 @@ sdword fileSizeGet(char *_fileName, udword flags)
         }
     }
 
-    fileName = filePathPrepend(_fileName, flags);            //get full path
-    fileNameCorrectCase(fileName);
+    if (fromVfs)
+    {
+        fileName = vfsResolved;
+    }
+    else
+    {
+        fileName = filePathPrepend(_fileName, flags);            //get full path
+        fileNameCorrectCase(fileName);
+    }
 
     if ((file = fopen(fileName, "rb")) == NULL)              //open the file
     {
@@ -1184,17 +1239,20 @@ filehandle fileOpen(char *_fileName, udword flags)
     if (_fileName[0] == '\\' || _fileName[0] == '/')
     {
         strcpy(localPath, _fileName);
+        localFileExists = fileExists(localPath, FF_IgnorePrepend);
+    }
+    else if (!bitTest(flags, FF_CDROM|FF_UserSettingsPath|FF_IgnorePrepend|FF_WriteMode|FF_AppendMode) &&
+             vfsResolveReadPath(_fileName, localPath, sizeof(localPath)))
+    {
+        localFileExists = TRUE;
     }
     // otherwise try a local filesystem version
     else
     {
         filePathPrepend(_fileName, FF_NoModifers);  // this ends up with the override path...
         strcpy(localPath, filePathTempBuffer);
+        localFileExists = fileExists(localPath, FF_IgnorePrepend);
     }
-    
-    // don't fiddle with the path any more - we should have an explicit full path
-    // at this point; the question is does a file exist there?
-    localFileExists = fileExists(localPath, FF_IgnorePrepend);
 
     //  try to load from bigfile
     if (!localFileExists && !IgnoreBigfiles && !bitTest(flags, FF_CDROM|FF_IgnoreBIG|FF_UserSettingsPath))

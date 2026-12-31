@@ -10,6 +10,7 @@
 #define ___SHIPVIEW_H
 
 #include "FEFlow.h"
+#include "ObjTypes.h"
 #include "Region.h"
 #include "ShipDefs.h"
 
@@ -22,5 +23,7 @@ void svClose(void);
 void svDirtyShipView(void);
 
 void svShipViewRender(featom* atom, regionhandle region);
+void svRenderShipInRect(ShipType type, ShipRace race, const rectangle *rect,
+                        real32 yawRad, real32 pitchRad, real32 zoomScalar);
 
 #endif

@@ -15,6 +15,7 @@
 
 #include "AIShip.h"
 #include "AITrack.h"
+#include "Campaign.h"
 #include "CommandDefs.h"
 #include "CommandLayer.h"
 #include "DDDFrigate.h"
@@ -590,9 +591,12 @@ void formationSpecificsSphere(CommandToDo *command)
     {
         sphereRadius = shipRadius + ((ProximitySensorStatics *) ((ShipStaticInfo *)(selection->ShipPtr[1]->staticinfo))->custstatinfo)->SearchRadius;
     }
-    else if (singlePlayerGame && spGetCurrentMission() == MISSION_14_BRIDGE_OF_SIGHS && /*numShips > 20*/(selection->ShipPtr[0]->playerowner->playerIndex) && selection->ShipPtr[0]->shiptype == IonCannonFrigate)
-    {                                                                         //^^^^^^^^^^^^^  special case changed to be more general
-        sphereRadius = SINGLEPLAYER_MISSION14_SPHERE_OVERRIDE;
+    else if (singlePlayerGame &&
+             (campaignCurrentMissionSphereOverride() > 0.0f || (campaignIsClassicActive() && spGetCurrentMission() == MISSION_14_BRIDGE_OF_SIGHS)) &&
+             (selection->ShipPtr[0]->playerowner->playerIndex) && selection->ShipPtr[0]->shiptype == IonCannonFrigate)
+    {
+        real32 ovr = campaignCurrentMissionSphereOverride();
+        sphereRadius = (ovr > 0.0f) ? ovr : SINGLEPLAYER_MISSION14_SPHERE_OVERRIDE;
     }
     else if (command->formation.enders == TRUE)
     {
@@ -616,7 +620,9 @@ void formationSpecificsSphere(CommandToDo *command)
     {
         sphereRadius = SPHERE_MINIMUM_RADIUS;
     }
-    else if ((sphereRadius > SPHERE_MAXIMUM_RADIUS) && (sphereRadius != SINGLEPLAYER_MISSION14_SPHERE_OVERRIDE))
+    else if ((sphereRadius > SPHERE_MAXIMUM_RADIUS) &&
+             (sphereRadius != SINGLEPLAYER_MISSION14_SPHERE_OVERRIDE) &&
+             (sphereRadius != campaignCurrentMissionSphereOverride()))
     {
         sphereRadius = SPHERE_MAXIMUM_RADIUS;
     }
@@ -3524,6 +3530,14 @@ struct CommandToDo *CreateMilitaryGroupAroundShip(struct CommandLayer *comlayer,
     else if (aroundShip->shiprace == P2)
     {
         militaryParade->paradeType = PARADE_P2MOTHERSHIP;
+    }
+
+    if (militaryParade->paradeType == -1)
+    {
+        /* Fallback for Traders, P3, and custom/modded factions that don't have a dedicated parade table. */
+        militaryParade->paradeType = (aroundShip->staticinfo != NULL && aroundShip->staticinfo->shipclass == CLASS_Carrier)
+                                         ? PARADE_R1CARRIER
+                                         : PARADE_R1MOTHERSHIP;
     }
 
     dbgAssertOrIgnore(militaryParade->paradeType != -1);

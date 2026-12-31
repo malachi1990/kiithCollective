@@ -1749,8 +1749,11 @@ void mouseCursorTextDraw(void)
             {                                               //if it's been seen closely
                 if (!singlePlayerGame)
                 {
+                    const char *ownerName = (mouseCursorEnemyPlayer >= 0 && mouseCursorEnemyPlayer < MAX_MULTIPLAYER_PLAYERS)
+                                                ? playerNames[mouseCursorEnemyPlayer]
+                                                : "Neutral";
                     fontPrintf(TW_CURSORTEXT_X, MAIN_WindowHeight - TW_CURSORTEXT_Y, TW_CURSORTEXT_COLOR, "%s's %s",
-                              playerNames[mouseCursorEnemyPlayer], ShipTypeToNiceStr(mouseCursorEnemyType));
+                              ownerName, ShipTypeToNiceStr(mouseCursorEnemyType));
                 }
                 else
                 {
@@ -1768,8 +1771,11 @@ void mouseCursorTextDraw(void)
         {
             if (!singlePlayerGame)
             {
+                const char *ownerName = (mouseCursorEnemyPlayer >= 0 && mouseCursorEnemyPlayer < MAX_MULTIPLAYER_PLAYERS)
+                                            ? playerNames[mouseCursorEnemyPlayer]
+                                            : "Neutral";
                 fontPrintf(TW_CURSORTEXT_X, MAIN_WindowHeight - TW_CURSORTEXT_Y, TW_CURSORTEXT_COLOR, "%s's %s",
-                          playerNames[mouseCursorEnemyPlayer], ShipTypeToNiceStr(mouseCursorEnemyType));
+                          ownerName, ShipTypeToNiceStr(mouseCursorEnemyType));
             }
             else
             {

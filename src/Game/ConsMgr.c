@@ -10,6 +10,7 @@
 
 #include "CommandLayer.h"
 #include "CommandWrap.h"
+#include "Faction.h"
 #include "FEColour.h"
 #include "FEFlow.h"
 #include "FEReg.h"
@@ -3205,6 +3206,8 @@ bool32 cmCanBuildShipType(Ship *factoryship,ShipType shiptype,bool32 checkResear
 
     factorystatic = factoryship->staticinfo;
 
+    shipsavail = factionGetBuildList(factorystatic->shiprace, factorystatic->canBuildBigShips);
+    if (shipsavail == NULL)
     if (factorystatic->shiprace == R1)
     {
         if (factorystatic->canBuildBigShips)
@@ -3237,8 +3240,19 @@ bool32 cmCanBuildShipType(Ship *factoryship,ShipType shiptype,bool32 checkResear
     }
     else
     {
-        dbgAssertOrIgnore(FALSE);           // do we need to deal with P3?
-        return FALSE;
+        const FactionDef *fd = factionGetById(factorystatic->shiprace);
+        if (fd != NULL && fd->fallback_asset_race == R2)
+        {
+            shipsavail = factorystatic->canBuildBigShips ? cmShipsAvailableR2Big : cmShipsAvailableR2Reg;
+        }
+        else if (fd != NULL && fd->fallback_asset_race == R1)
+        {
+            shipsavail = factorystatic->canBuildBigShips ? cmShipsAvailableR1Big : cmShipsAvailableR1Reg;
+        }
+        else
+        {
+            return FALSE;
+        }
     }
 
     for (index = 0; shipsavail[index].nJobs != -1; index++)
@@ -3308,6 +3322,8 @@ sdword cmUpdateFactoryNoReset(Ship* shipfactory)
 
     curshipsInProgress = cmFindFactory(shipfactory);
     dbgAssertOrIgnore(curshipsInProgress != NULL);
+    cmShipsAvailable = factionGetBuildList(race, curshipsInProgress->canBuildBigShips);
+    if (cmShipsAvailable == NULL)
     if (race == R1)
     {
         if (curshipsInProgress->canBuildBigShips)
@@ -3340,7 +3356,15 @@ sdword cmUpdateFactoryNoReset(Ship* shipfactory)
     }
     else
     {
-        dbgAssertOrIgnore(FALSE);
+        const FactionDef *fd = factionGetById(race);
+        if (fd != NULL && fd->fallback_asset_race == R2)
+        {
+            cmShipsAvailable = curshipsInProgress->canBuildBigShips ? cmShipsAvailableR2Big : cmShipsAvailableR2Reg;
+        }
+        else
+        {
+            cmShipsAvailable = curshipsInProgress->canBuildBigShips ? cmShipsAvailableR1Big : cmShipsAvailableR1Reg;
+        }
     }
 
     cmDirtyShipInfo();
@@ -3411,6 +3435,8 @@ sdword cmUpdateFactory(Ship* shipfactory)
 
     curshipsInProgress = cmFindFactory(shipfactory);
     dbgAssertOrIgnore(curshipsInProgress != NULL);
+    cmShipsAvailable = factionGetBuildList(race, curshipsInProgress->canBuildBigShips);
+    if (cmShipsAvailable == NULL)
     if (race == R1)
     {
         if (curshipsInProgress->canBuildBigShips)
@@ -3443,7 +3469,15 @@ sdword cmUpdateFactory(Ship* shipfactory)
     }
     else
     {
-        dbgAssertOrIgnore(FALSE);
+        const FactionDef *fd = factionGetById(race);
+        if (fd != NULL && fd->fallback_asset_race == R2)
+        {
+            cmShipsAvailable = curshipsInProgress->canBuildBigShips ? cmShipsAvailableR2Big : cmShipsAvailableR2Reg;
+        }
+        else
+        {
+            cmShipsAvailable = curshipsInProgress->canBuildBigShips ? cmShipsAvailableR1Big : cmShipsAvailableR1Reg;
+        }
     }
 
     for (index = 0; cmShipsAvailable[index].nJobs != -1; index++)

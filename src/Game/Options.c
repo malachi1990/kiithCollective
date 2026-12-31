@@ -1431,10 +1431,7 @@ void opRestoreSavedSettings(void)
     //gameplay
     opMouseSens = opSaveMouseSens;
     opInfoOverlayVar = opSaveInfoOverlay;
-    if (opInfoOverlayVar)
-        ioEnable();
-    else
-        ioDisable();
+    ioSetUserEnabled(opInfoOverlayVar ? TRUE : FALSE);
 
     cameraSensitivitySet(opMouseSens);
 
@@ -3235,10 +3232,7 @@ void opInfoOverlay(char* name, featom* atom)
     {
         opInfoOverlayVar = 0;
     }
-    if (opInfoOverlayVar)
-        ioEnable();
-    else
-        ioDisable();
+    ioSetUserEnabled(opInfoOverlayVar ? TRUE : FALSE);
 }
 
 void opTaskbarUp(char* name, featom* atom)
