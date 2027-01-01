@@ -132,6 +132,13 @@ sdword editorAddDerelictAtTarget(const char *derelictType);
 sdword editorAddHazardAtTarget(const char *label, real32 radius, real32 dps, real32 interval, bool32 shieldedByDust);
 bool32 editorCycleMapParam(sdword dir);
 bool32 editorAdjustMapParam(sdword dir);
+sdword editorGetSkyboxCount(void);
+const char *editorGetSkyboxName(sdword index);
+const char *editorGetSkyboxLabel(sdword index);
+sdword editorFindSkyboxIndex(const char *name);
+bool32 editorGetMapBackground(char *outName, size_t outMax, real32 *outTheta, real32 *outPhi);
+bool32 editorSetMapBackground(const char *name, real32 theta, real32 phi);
+bool32 editorCycleMapBackground(sdword dir);
 bool32 editorCycleSelectedRace(sdword dir);     /* cycles through every registered FactionDef */
 bool32 editorCycleSelectedShipType(sdword dir);
 bool32 editorCycleSelectedResourceRender(sdword dir);

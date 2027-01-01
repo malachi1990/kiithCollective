@@ -1706,6 +1706,185 @@ bool32 editorCycleMapParam(sdword dir)
     return TRUE;
 }
 
+typedef struct
+{
+    const char *name;
+    const char *label;
+} EditorSkyboxEntry;
+
+/* Preexisting BTG skyboxes packaged in Homeworld.big (note: ez03.btg does not exist). */
+static const EditorSkyboxEntry kPreexistingSkyboxes[] = {
+    { "default", "default (Deep Space)" },
+    { "ez01",    "ez01" },
+    { "ez02",    "ez02" },
+    { "ez04",    "ez04" },
+    { "ez05",    "ez05" },
+    { "ez06",    "ez06" },
+    { "ez07",    "ez07" },
+    { "ez08",    "ez08" },
+    { "ez09",    "ez09" },
+    { "ez10",    "ez10" },
+    { "ez11",    "ez11" },
+    { "ez12",    "ez12" },
+    { "ez13",    "ez13" },
+    { "ez14",    "ez14" },
+    { "ez15",    "ez15" },
+    { "ez16",    "ez16" },
+};
+
+sdword editorGetSkyboxCount(void)
+{
+    return (sdword)(sizeof(kPreexistingSkyboxes) / sizeof(kPreexistingSkyboxes[0]));
+}
+
+const char *editorGetSkyboxName(sdword index)
+{
+    sdword n = editorGetSkyboxCount();
+    if (index < 0 || index >= n) return NULL;
+    return kPreexistingSkyboxes[index].name;
+}
+
+const char *editorGetSkyboxLabel(sdword index)
+{
+    sdword n = editorGetSkyboxCount();
+    if (index < 0 || index >= n) return NULL;
+    return kPreexistingSkyboxes[index].label;
+}
+
+static void edStripBtgExt(const char *in, char *out, size_t outMax)
+{
+    size_t len;
+    if (out == NULL || outMax == 0) return;
+    if (in == NULL)
+    {
+        out[0] = '\0';
+        return;
+    }
+    if (in != out)
+    {
+        snprintf(out, outMax, "%s", in);
+    }
+    len = strlen(out);
+    if (len > 4 && strcasecmp(out + len - 4, ".btg") == 0)
+    {
+        out[len - 4] = '\0';
+    }
+}
+
+sdword editorFindSkyboxIndex(const char *name)
+{
+    char clean[64];
+    sdword i, n;
+    if (name == NULL || name[0] == '\0') return -1;
+    edStripBtgExt(name, clean, sizeof(clean));
+    n = editorGetSkyboxCount();
+    for (i = 0; i < n; i++)
+    {
+        if (strcasecmp(clean, kPreexistingSkyboxes[i].name) == 0)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+bool32 editorGetMapBackground(char *outName, size_t outMax, real32 *outTheta, real32 *outPhi)
+{
+    sdword entryIdx;
+    char f0[64] = "";
+    char f1[32] = "";
+    char f2[32] = "";
+    real32 theta = 180.0f;
+    real32 phi = 0.0f;
+    bool32 found = FALSE;
+
+    if (outName != NULL && outMax > 0) outName[0] = '\0';
+    if (g_ed.hasDoc)
+    {
+        entryIdx = levelDocFindProp(&g_ed.doc, "Background");
+        if (entryIdx >= 0)
+        {
+            if (levelDocGetField(&g_ed.doc, entryIdx, 0, f0, sizeof(f0)) && f0[0] != '\0')
+            {
+                edStripBtgExt(f0, f0, sizeof(f0));
+                found = TRUE;
+            }
+            if (levelDocGetField(&g_ed.doc, entryIdx, 1, f1, sizeof(f1)) && f1[0] != '\0')
+            {
+                theta = (real32)strtod(f1, NULL);
+            }
+            else
+            {
+                theta = 0.0f;
+            }
+            if (levelDocGetField(&g_ed.doc, entryIdx, 2, f2, sizeof(f2)) && f2[0] != '\0')
+            {
+                phi = (real32)strtod(f2, NULL);
+            }
+            else
+            {
+                phi = 0.0f;
+            }
+        }
+    }
+    if (!found)
+    {
+        snprintf(f0, sizeof(f0), "default");
+        theta = 0.0f;
+        phi = 0.0f;
+    }
+    if (outName != NULL && outMax > 0) snprintf(outName, outMax, "%s", f0);
+    if (outTheta != NULL) *outTheta = theta;
+    if (outPhi != NULL) *outPhi = phi;
+    return found;
+}
+
+bool32 editorSetMapBackground(const char *name, real32 theta, real32 phi)
+{
+    char clean[64];
+    char val[96];
+    if (!g_ed.hasDoc || name == NULL || name[0] == '\0') return FALSE;
+    edStripBtgExt(name, clean, sizeof(clean));
+    if (clean[0] == '\0') return FALSE;
+    editorPushUndo();
+    snprintf(val, sizeof(val), "%s,%g,%g", clean, (double)theta, (double)phi);
+    if (!levelDocSetProp(&g_ed.doc, "Background", val))
+    {
+        return FALSE;
+    }
+    g_ed.dirty = TRUE;
+    snprintf(g_ed.status, sizeof(g_ed.status), "Skybox set to %s", clean);
+    return TRUE;
+}
+
+bool32 editorCycleMapBackground(sdword dir)
+{
+    char curName[64];
+    real32 theta = 180.0f;
+    real32 phi = 0.0f;
+    sdword idx, n;
+    bool32 hadBg;
+    if (!g_ed.hasDoc) return FALSE;
+    n = editorGetSkyboxCount();
+    if (n <= 0) return FALSE;
+    hadBg = editorGetMapBackground(curName, sizeof(curName), &theta, &phi);
+    if (!hadBg)
+    {
+        theta = 180.0f;
+        phi = 0.0f;
+    }
+    idx = editorFindSkyboxIndex(curName);
+    if (idx < 0)
+    {
+        idx = (dir < 0) ? (n - 1) : 0;
+    }
+    else
+    {
+        idx = edWrap(idx + ((dir < 0) ? -1 : 1), n);
+    }
+    return editorSetMapBackground(kPreexistingSkyboxes[idx].name, theta, phi);
+}
+
 bool32 editorAdjustMapParam(sdword dir)
 {
     const EditorMapParam *mp;
@@ -1714,6 +1893,10 @@ bool32 editorAdjustMapParam(sdword dir)
     if (!g_ed.hasDoc) return FALSE;
     if (idx < 0 || idx >= n) idx = 0;
     mp = &kMapParams[idx];
+    if (strcasecmp(mp->key, "Background") == 0)
+    {
+        return editorCycleMapBackground(dir);
+    }
     editorPushUndo();
     if (mp->isEzEnv)
     {
@@ -1730,14 +1913,7 @@ bool32 editorAdjustMapParam(sdword dir)
             }
         }
         curEz = 1 + edWrap((curEz - 1) + ((dir < 0) ? -1 : 1), 16);
-        if (strcasecmp(mp->key, "Background") == 0)
-        {
-            snprintf(val, sizeof(val), "ez%02d,180,0", (int)curEz);
-        }
-        else
-        {
-            snprintf(val, sizeof(val), "ez%02d", (int)curEz);
-        }
+        snprintf(val, sizeof(val), "ez%02d", (int)curEz);
         return levelDocSetProp(&g_ed.doc, mp->key, val);
     }
     if (mp->isFloat)

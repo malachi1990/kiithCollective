@@ -1282,6 +1282,57 @@ static void test_delete_missphere_ship_persists_on_save(void)
     editorShutdown();
 }
 
+static void test_skybox_selection(void)
+{
+    EditorState *ed = editorGet();
+    char name[64];
+    real32 theta = -1.0f, phi = -1.0f;
+    sdword count;
+
+    editorInit();
+    assert(editorNewDocument());
+
+    count = editorGetSkyboxCount();
+    assert(count == 16);
+    assert(editorFindSkyboxIndex("default") == 0);
+    assert(editorFindSkyboxIndex("ez01") == 1);
+    assert(editorFindSkyboxIndex("ez02") == 2);
+    assert(editorFindSkyboxIndex("ez03") == -1);
+    assert(editorFindSkyboxIndex("ez04.btg") == 3);
+    assert(editorFindSkyboxIndex("ez16") == 15);
+
+    /* Unset Background defaults to "default" */
+    assert(!editorGetMapBackground(name, sizeof(name), &theta, &phi));
+    assert(strcmp(name, "default") == 0);
+
+    /* Setting strips optional .btg extension and preserves theta/phi */
+    assert(editorSetMapBackground("ez08.btg", 180.0f, 15.0f));
+    assert(editorGetMapBackground(name, sizeof(name), &theta, &phi));
+    assert(strcmp(name, "ez08") == 0);
+    assert(fabsf(theta - 180.0f) < 0.01f);
+    assert(fabsf(phi - 15.0f) < 0.01f);
+
+    /* Cycling skips missing ez03 and wraps cleanly while preserving theta/phi */
+    assert(editorSetMapBackground("ez02", 90.0f, -5.0f));
+    assert(editorCycleMapBackground(1));
+    assert(editorGetMapBackground(name, sizeof(name), &theta, &phi));
+    assert(strcmp(name, "ez04") == 0);
+    assert(fabsf(theta - 90.0f) < 0.01f);
+    assert(fabsf(phi - (-5.0f)) < 0.01f);
+    assert(editorCycleMapBackground(-1));
+    assert(editorGetMapBackground(name, sizeof(name), &theta, &phi));
+    assert(strcmp(name, "ez02") == 0);
+
+    /* Adjusting Background wraps from ez16 back to default */
+    assert(editorSetMapBackground("ez16", 180.0f, 0.0f));
+    assert(editorCycleMapBackground(1));
+    assert(editorGetMapBackground(name, sizeof(name), &theta, &phi));
+    assert(strcmp(name, "default") == 0);
+
+    (void)ed;
+    editorShutdown();
+}
+
 int main(void)
 {
     test_lossless_roundtrip();
@@ -1299,6 +1350,7 @@ int main(void)
     test_save_as_copies_sibling_misspheres();
     test_skirmish_name_with_digit_suffix();
     test_delete_missphere_ship_persists_on_save();
+    test_skybox_selection();
     puts("test_leveldoc_editor: OK");
     return 0;
 }

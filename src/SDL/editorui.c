@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "BTG.h"
 #include "Campaign.h"
 #include "Camera.h"
 #include "CameraCommand.h"
@@ -142,7 +143,7 @@ static real32 edDragStartPos[3] = { 0.0f, 0.0f, 0.0f };
 static sdword edDragStartMouseX = 0;
 static sdword edDragStartMouseY = 0;
 static sdword edActiveDragAxis = 0;     /* 0=XY plane, 1=X (Shift), 2=Y (Ctrl), 3=Z (Alt) */
-static sdword edBottomPanelTab = 0;     /* 0=Script Debugger, 1=Resources, 2=Derelicts, 3=Ships */
+static sdword edBottomPanelTab = 0;     /* 0=Script Debugger, 1=Resources, 2=Derelicts, 3=Ships, 4=Skybox */
 static sdword edSelectedResPreset = 3;  /* default: Ast 3 */
 static sdword edResPage = 0;
 static bool32 edDraggingFromPalette = FALSE;
@@ -501,6 +502,7 @@ static sdword edInspectorMapNameRow = -1;
 static sdword edInspectorMapDescRow = -1;
 static sdword edInspectorMapSizeRow = -1;
 static sdword edInspectorBoundsRow = -1;
+static char edLastAppliedSkybox[96] = "";
 static sdword edPlacedResourceIdx = -1;
 static sdword edSkirmishRowMap[EDUI_MAX_ROWS];
 static sdword edSkirmishVisibleRows = 16;
@@ -550,6 +552,7 @@ static void seClearPreviewShip(void)
         }
     }
     sePreviewShip = NULL;
+    edLastAppliedSkybox[0] = '\0';
 }
 
 static void seEnsurePlaceholderLevelFile(void)
@@ -1031,6 +1034,101 @@ static void edJumpCameraTo(EditorState *ed, real32 x, real32 y, real32 z)
     snprintf(ed->status, sizeof(ed->status), "Camera at %.0f, %.0f, %.0f", (double)x, (double)y, (double)z);
 }
 
+static void edPreviewSkybox(const char *name, real32 theta, real32 phi)
+{
+    char fullPath[ED_PATH_MAX];
+    const char *skyName = (name != NULL && name[0] != '\0') ? name : "default";
+    if (!gameIsRunning)
+    {
+        return;
+    }
+    btgSetTheta(theta);
+    btgSetPhi(phi);
+#ifdef _WIN32
+    snprintf(fullPath, sizeof(fullPath), "BTG\\%s.btg", skyName);
+#else
+    snprintf(fullPath, sizeof(fullPath), "BTG/%s.btg", skyName);
+#endif
+    if (fileExists(fullPath, 0))
+    {
+        btgLoad(fullPath);
+    }
+    else
+    {
+#ifdef _WIN32
+        btgLoad("BTG\\default.btg");
+#else
+        btgLoad("BTG/default.btg");
+#endif
+    }
+    snprintf(edLastAppliedSkybox, sizeof(edLastAppliedSkybox), "%s,%g,%g",
+             skyName, (double)theta, (double)phi);
+}
+
+static void edApplyLiveSkybox(const EditorState *ed, bool32 force)
+{
+    char name[64];
+    char key[96];
+    real32 theta = 0.0f, phi = 0.0f;
+    if (!gameIsRunning || ed == NULL || !ed->hasDoc)
+    {
+        return;
+    }
+    editorGetMapBackground(name, sizeof(name), &theta, &phi);
+    snprintf(key, sizeof(key), "%s,%g,%g", name, (double)theta, (double)phi);
+    if (!force && strcmp(key, edLastAppliedSkybox) == 0)
+    {
+        return;
+    }
+    edPreviewSkybox(name, theta, phi);
+}
+
+static void edGetSkyboxTileRect(sdword index, rectangle *outRect)
+{
+    sdword px0, py0, px1, py1;
+    sdword cols = 4;
+    sdword rows = 4;
+    sdword col = index % cols;
+    sdword row = index / cols;
+    sdword areaY0, areaY1, cellW, cellH;
+    edGetBottomPanelRect(&px0, &py0, &px1, &py1);
+    areaY0 = py0 + edRowHeight + 8;
+    areaY1 = py1 - edRowHeight - 10;
+    cellW = ((px1 - px0) - 12 - (cols - 1) * 6) / cols;
+    cellH = ((areaY1 - areaY0) - (rows - 1) * 4) / rows;
+    if (cellH < 18) cellH = 18;
+    outRect->x0 = px0 + 6 + col * (cellW + 6);
+    outRect->y0 = areaY0 + row * (cellH + 4);
+    outRect->x1 = outRect->x0 + cellW;
+    outRect->y1 = outRect->y0 + cellH;
+}
+
+static void edGetSkyboxAngleRects(rectangle *outThetaPrev, rectangle *outThetaLbl, rectangle *outThetaNext,
+                                  rectangle *outPhiPrev, rectangle *outPhiLbl, rectangle *outPhiNext)
+{
+    sdword px0, py0, px1, py1;
+    sdword by0, by1, halfW, x;
+    edGetBottomPanelRect(&px0, &py0, &px1, &py1);
+    by1 = py1 - 4;
+    by0 = by1 - edRowHeight - 2;
+    halfW = ((px1 - px0) - 18) / 2;
+    x = px0 + 6;
+    *outThetaPrev = (rectangle){ x, by0, x + 22, by1 };
+    *outThetaNext = (rectangle){ x + halfW - 22, by0, x + halfW, by1 };
+    *outThetaLbl  = (rectangle){ x + 24, by0, x + halfW - 24, by1 };
+    x = px0 + 6 + halfW + 6;
+    *outPhiPrev = (rectangle){ x, by0, x + 22, by1 };
+    *outPhiNext = (rectangle){ x + halfW - 22, by0, x + halfW, by1 };
+    *outPhiLbl  = (rectangle){ x + 24, by0, x + halfW - 24, by1 };
+}
+
+static real32 edWrapAngleDeg(real32 deg)
+{
+    while (deg < 0.0f) deg += 360.0f;
+    while (deg >= 360.0f) deg -= 360.0f;
+    return deg;
+}
+
 static void edSyncLiveMapSize(const EditorState *ed)
 {
     real32 sx, sy, sz;
@@ -1138,6 +1236,7 @@ static void edReloadLiveMission(void)
         }
     }
     sePreviewShip = NULL;
+    edLastAppliedSkybox[0] = '\0';
     edDraggingEntity = FALSE;
     seDraggingGun = FALSE;
     edPlacedResourceIdx = -1;
@@ -2469,6 +2568,7 @@ bool32 editorUiHandleEvent(const SDL_Event *event)
                         else if (key == ED_KEY_MAP_PARAM_UP || key == ED_KEY_MAP_PARAM_DOWN || key == ED_KEY_UNDO)
                         {
                             edSyncLiveMapSize(ed);
+                            edApplyLiveSkybox(ed, FALSE);
                         }
                         else if (key == ED_KEY_PLAYTEST && ed->playtesting && gameIsRunning)
                         {
@@ -3351,7 +3451,7 @@ bool32 editorUiHandleEvent(const SDL_Event *event)
                 {
                     sdword px0, py0, px1, py1, tabW, tabY0, tabY1;
                     edGetBottomPanelRect(&px0, &py0, &px1, &py1);
-                    tabW = (px1 - px0) / 4;
+                    tabW = (px1 - px0) / 5;
                     tabY0 = py0 + 2;
                     tabY1 = py0 + edRowHeight + 2;
                     if (my >= tabY0 && my <= tabY1)
@@ -3359,7 +3459,8 @@ bool32 editorUiHandleEvent(const SDL_Event *event)
                         if (mx < px0 + tabW) edBottomPanelTab = 0;
                         else if (mx < px0 + tabW * 2) edBottomPanelTab = 1;
                         else if (mx < px0 + tabW * 3) edBottomPanelTab = 2;
-                        else edBottomPanelTab = 3;
+                        else if (mx < px0 + tabW * 4) edBottomPanelTab = 3;
+                        else edBottomPanelTab = 4;
                     }
                     else if (edBottomPanelTab == 0 && !editorIsSkirmishMode())
                     {
@@ -3576,6 +3677,59 @@ bool32 editorUiHandleEvent(const SDL_Event *event)
                                     snprintf(ed->status, sizeof(ed->status),
                                              "Ship selected: %s/%s (drag or click map)",
                                              rname ? rname : "?", sname ? sname : "?");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    else if (edBottomPanelTab == 4)
+                    {
+                        sdword count = editorGetSkyboxCount();
+                        sdword i;
+                        rectangle tPrev, tLbl, tNext, pPrev, pLbl, pNext;
+                        char curName[64];
+                        real32 theta = 180.0f, phi = 0.0f;
+                        bool32 hadBg = editorGetMapBackground(curName, sizeof(curName), &theta, &phi);
+                        if (!hadBg)
+                        {
+                            theta = 180.0f;
+                            phi = 0.0f;
+                        }
+                        edGetSkyboxAngleRects(&tPrev, &tLbl, &tNext, &pPrev, &pLbl, &pNext);
+                        if (edRectContains(tPrev, mx, my))
+                        {
+                            editorSetMapBackground(curName, edWrapAngleDeg(theta - 15.0f), phi);
+                            edApplyLiveSkybox(ed, TRUE);
+                        }
+                        else if (edRectContains(tNext, mx, my))
+                        {
+                            editorSetMapBackground(curName, edWrapAngleDeg(theta + 15.0f), phi);
+                            edApplyLiveSkybox(ed, TRUE);
+                        }
+                        else if (edRectContains(pPrev, mx, my))
+                        {
+                            editorSetMapBackground(curName, theta, edWrapAngleDeg(phi - 15.0f));
+                            edApplyLiveSkybox(ed, TRUE);
+                        }
+                        else if (edRectContains(pNext, mx, my))
+                        {
+                            editorSetMapBackground(curName, theta, edWrapAngleDeg(phi + 15.0f));
+                            edApplyLiveSkybox(ed, TRUE);
+                        }
+                        else
+                        {
+                            for (i = 0; i < count; i++)
+                            {
+                                rectangle tr;
+                                edGetSkyboxTileRect(i, &tr);
+                                if (edRectContains(tr, mx, my))
+                                {
+                                    const char *name = editorGetSkyboxName(i);
+                                    if (name != NULL)
+                                    {
+                                        editorSetMapBackground(name, theta, phi);
+                                        edApplyLiveSkybox(ed, TRUE);
+                                    }
                                     break;
                                 }
                             }
@@ -4350,18 +4504,20 @@ void editorUiRender(void)
         sdword my = mouseCursorY();
         edGetBottomPanelRect(&px0, &py0, &px1, &py1);
         edPanel(px0, py0, px1, py1);
-        tabW = (px1 - px0) / 4;
+        tabW = (px1 - px0) / 5;
         tabY0 = py0 + 2;
         tabY1 = py0 + edRowHeight + 2;
         {
             rectangle scriptTab = { px0 + 4, tabY0, px0 + tabW - 2, tabY1 };
             rectangle resTab = { px0 + tabW + 2, tabY0, px0 + tabW * 2 - 2, tabY1 };
             rectangle derTab = { px0 + tabW * 2 + 2, tabY0, px0 + tabW * 3 - 2, tabY1 };
-            rectangle shipTab = { px0 + tabW * 3 + 2, tabY0, px1 - 4, tabY1 };
+            rectangle shipTab = { px0 + tabW * 3 + 2, tabY0, px0 + tabW * 4 - 2, tabY1 };
+            rectangle skyTab = { px0 + tabW * 4 + 2, tabY0, px1 - 4, tabY1 };
             edDrawTabButton(scriptTab, "SCRIPT", edBottomPanelTab == 0, mx, my);
             edDrawTabButton(resTab, "RESOURCES", edBottomPanelTab == 1, mx, my);
             edDrawTabButton(derTab, "DERELICTS", edBottomPanelTab == 2, mx, my);
             edDrawTabButton(shipTab, "SHIPS", edBottomPanelTab == 3, mx, my);
+            edDrawTabButton(skyTab, "SKYBOX", edBottomPanelTab == 4, mx, my);
         }
         if (edBottomPanelTab == 0)
         {
@@ -4498,6 +4654,44 @@ void editorUiRender(void)
             fontPrintf(prevBtn.x1 + 5, prevBtn.y0 + 2, EDUI_TEXT, "%d/%d", (int)(edDerelictPage + 1), (int)pageCount);
             fontPrintf(px0 + 8, py1 - edRowHeight - 2, colRGB(165, 190, 215),
                        "Drag or click map | I/K:Pitch J/L:Yaw");
+        }
+        else if (edBottomPanelTab == 4)
+        {
+            sdword count = editorGetSkyboxCount();
+            sdword curIdx, i;
+            char curName[64];
+            real32 theta = 0.0f, phi = 0.0f;
+            rectangle tPrev, tLbl, tNext, pPrev, pLbl, pNext;
+            char lbl[48];
+            editorGetMapBackground(curName, sizeof(curName), &theta, &phi);
+            curIdx = editorFindSkyboxIndex(curName);
+            for (i = 0; i < count; i++)
+            {
+                rectangle tr;
+                const char *name = editorGetSkyboxName(i);
+                bool32 selected = (i == curIdx) ? TRUE : FALSE;
+                bool32 hovered;
+                edGetSkyboxTileRect(i, &tr);
+                hovered = (edMenuMode == ED_MENU_NONE && edRectContains(tr, mx, my)) ? TRUE : FALSE;
+                primRectSolid2(&tr, selected ? colRGB(0, 62, 120) : (hovered ? colRGB(24, 48, 76) : colRGB(14, 20, 28)));
+                primRectOutline2(&tr, selected ? 2 : 1, selected ? EDUI_SELECTED : colRGB(55, 85, 115));
+                fontPrintf(tr.x0 + 8, tr.y0 + ((tr.y1 - tr.y0) - fontHeight(NULL)) / 2,
+                           selected ? EDUI_SELECTED : EDUI_TEXT, "%s", name ? name : "?");
+            }
+            edGetSkyboxAngleRects(&tPrev, &tLbl, &tNext, &pPrev, &pLbl, &pNext);
+            edDrawTabButton(tPrev, "-", FALSE, mx, my);
+            snprintf(lbl, sizeof(lbl), "Theta: %.0f", (double)theta);
+            primRectSolid2(&tLbl, colRGB(14, 22, 34));
+            primRectOutline2(&tLbl, 1, colRGB(55, 85, 115));
+            fontPrintf(tLbl.x0 + 8, tLbl.y0 + 2, EDUI_TEXT, "%s", lbl);
+            edDrawTabButton(tNext, "+", FALSE, mx, my);
+
+            edDrawTabButton(pPrev, "-", FALSE, mx, my);
+            snprintf(lbl, sizeof(lbl), "Phi: %.0f", (double)phi);
+            primRectSolid2(&pLbl, colRGB(14, 22, 34));
+            primRectOutline2(&pLbl, 1, colRGB(55, 85, 115));
+            fontPrintf(pLbl.x0 + 8, pLbl.y0 + 2, EDUI_TEXT, "%s", lbl);
+            edDrawTabButton(pNext, "+", FALSE, mx, my);
         }
         else
         {
