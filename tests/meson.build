@@ -8,6 +8,7 @@ exe_test_crc_lzss = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc, lib_lzss],
+    dependencies: dep_sdl,
 )
 test('crc_lzss', exe_test_crc_lzss)
 
@@ -24,6 +25,7 @@ exe_test_objtypes = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc],
+    dependencies: dep_sdl,
 )
 test('objtypes', exe_test_objtypes)
 
@@ -38,7 +40,7 @@ exe_test_data_structures = executable(
     ],
     c_args: c_args,
     include_directories: inc_src,
-    dependencies: [dep_math],
+    dependencies: [dep_sdl, dep_math],
 )
 test('data_structures', exe_test_data_structures)
 
@@ -62,6 +64,7 @@ exe_test_vfs_mods = executable(
     ],
     c_args: c_args,
     include_directories: inc_src,
+    dependencies: dep_sdl,
 )
 test('vfs_mods', exe_test_vfs_mods)
 
@@ -78,6 +81,7 @@ exe_test_factions = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc],
+    dependencies: dep_sdl,
 )
 test('factions', exe_test_factions)
 
@@ -96,6 +100,7 @@ exe_test_campaign_script = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc],
+    dependencies: dep_sdl,
 )
 test('campaign_script', exe_test_campaign_script)
 
@@ -118,7 +123,7 @@ exe_test_leveldoc_editor = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc],
-    dependencies: [dep_math],
+    dependencies: [dep_sdl, dep_math],
 )
 test('leveldoc_editor', exe_test_leveldoc_editor)
 
@@ -151,7 +156,7 @@ exe_test_shipdoc_editor = executable(
     ],
     c_args: c_args,
     include_directories: inc_src,
-    dependencies: [dep_math],
+    dependencies: [dep_sdl, dep_math],
 )
 test('shipdoc_editor', exe_test_shipdoc_editor)
 
@@ -171,7 +176,7 @@ exe_test_mission_settings = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc],
-    dependencies: [dep_math],
+    dependencies: [dep_sdl, dep_math],
 )
 test('mission_settings', exe_test_mission_settings)
 
@@ -187,6 +192,7 @@ exe_test_map_bundle = executable(
     ],
     c_args: c_args,
     include_directories: inc_src,
+    dependencies: dep_sdl,
 )
 test('map_bundle', exe_test_map_bundle)
 
@@ -195,6 +201,7 @@ exe_test_mem_strncpy = executable(
     sources: [files('test_mem_strncpy.c')],
     c_args: c_args,
     include_directories: inc_src,
+    dependencies: dep_sdl,
 )
 test('mem_strncpy', exe_test_mem_strncpy)
 
@@ -203,6 +210,7 @@ exe_test_scenpick_selection = executable(
     sources: [files('test_scenpick_selection.c')],
     c_args: c_args,
     include_directories: inc_src,
+    dependencies: dep_sdl,
 )
 test('scenpick_selection', exe_test_scenpick_selection)
 
@@ -211,6 +219,7 @@ exe_test_trademgr_tech_image = executable(
     sources: [files('test_trademgr_tech_image.c')],
     c_args: c_args,
     include_directories: inc_src,
+    dependencies: dep_sdl,
 )
 test('trademgr_tech_image', exe_test_trademgr_tech_image)
 
@@ -219,6 +228,7 @@ exe_test_feflow_osd_backdrop = executable(
     sources: [files('test_feflow_osd_backdrop.c')],
     c_args: c_args,
     include_directories: inc_src,
+    dependencies: dep_sdl,
 )
 test('feflow_osd_backdrop', exe_test_feflow_osd_backdrop)
 
@@ -235,7 +245,7 @@ exe_test_faction_selection = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc],
-    dependencies: [dep_math],
+    dependencies: [dep_sdl, dep_math],
 )
 test('faction_selection', exe_test_faction_selection)
 
@@ -253,7 +263,7 @@ exe_test_research_tree = executable(
     c_args: c_args,
     include_directories: inc_src,
     link_with: [lib_crc],
-    dependencies: [dep_math],
+    dependencies: [dep_sdl, dep_math],
 )
 test('research_tree', exe_test_research_tree)
 
@@ -267,6 +277,6 @@ exe_test_blobs = executable(
     ],
     c_args: c_args,
     include_directories: inc_src,
-    dependencies: [dep_math],
+    dependencies: [dep_sdl, dep_math],
 )
 test('blobs', exe_test_blobs)

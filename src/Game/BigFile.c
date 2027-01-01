@@ -14,6 +14,8 @@
 #include <sys/stat.h>
 #endif
 
+#include <limits.h>
+
 #include "BigFile.h"
 
 #include "BitIO.h"

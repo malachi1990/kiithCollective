@@ -3992,7 +3992,7 @@ static void edDrawButtonImpl(rectangle r, const char *label, bool32 active, bool
                     : (hovered ? colRGB(115, 175, 235) : colRGB(60, 95, 135));
     color textCol = active ? EDUI_SELECTED
                   : (hovered ? colRGB(240, 250, 255) : EDUI_TEXT);
-    sdword tw = fontWidth(label);
+    sdword tw = fontWidth((char *)label);
     sdword tx = r.x0 + ((r.x1 - r.x0) - tw) / 2;
     sdword ty = r.y0 + ((r.y1 - r.y0) - fontHeight(NULL)) / 2;
 
@@ -4336,7 +4336,7 @@ void editorUiRender(void)
                 (hoveringDocRow || edShowFullDocPath))
             {
                 const char *fullPath = ed->docPath[0] ? ed->docPath : "(unsaved)";
-                sdword tw = fontWidth(fullPath) + 16;
+                sdword tw = fontWidth((char *)fullPath) + 16;
                 sdword boxX0 = ix0 + 6;
                 sdword boxY0 = 8 + (edInspectorDocRow + 2) * edRowHeight;
                 sdword boxX1 = boxX0 + tw;
@@ -4843,7 +4843,7 @@ void editorUiRender(void)
             ferbuttonstate st = (i == edMenuSel)
                 ? (hovered ? b_off_focus_mouse : b_off_focus)
                 : (hovered ? b_off_mouse : b_off);
-            sdword tw = fontWidth(menuItems[i]);
+            sdword tw = fontWidth((char *)menuItems[i]);
             sdword tx = br.x0 + ((br.x1 - br.x0) - tw) / 2;
             sdword ty = br.y0 + ((br.y1 - br.y0) - fontHeight(NULL)) / 2;
             primRectSolid2(&br, colRGB(0, 0, 0));
