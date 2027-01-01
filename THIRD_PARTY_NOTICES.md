@@ -29,9 +29,24 @@ Their dual MIT/public-domain notices are embedded in the source headers.
 
 ## Custom Planet Textures (`CustomAssets/Derelicts/`)
 
-TODO (before public release): Verify the original source and license for the
-planet and ring PNG textures in `CustomAssets/Derelicts/` (`Earth.png`,
-`Jupiter.png`, `Mars.png`, `Mercury.png`, `Neptune.png`, `Neptune_ring.png`,
-`Saturn.png`, `Saturn_ring.png`, `Uranus.png`, `Uranus_ring.png`, `Venus.png`).
-These files contain no embedded copyright or license metadata; add required
-author/source attribution and license links here before distributing builds.
+- **`Earth.png`**: Derived from **NASA's Blue Marble: Next Generation** dataset
+  (MODIS / Terra satellite, Public Domain).
+  Credit: **Reto Stöckli, NASA Earth Observatory (NASA Goddard Space Flight Center)**.
+
+- All other planets were sourced from Solar System Scope via Wikimedia Commons under the CC BY 4.0 license. All images were resized from the original.
+- Neptune - https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_2k_neptune.jpg
+- Mercury - https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_2k_mercury.jpg
+- Saturn - https://www.solarsystemscope.com/textures/download/8k_saturn.jpg
+- Uranus  - https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_2k_uranus.jpg
+- Venus - https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_2k_venus_atmosphere.jpg
+- Mars - https://www.solarsystemscope.com/textures/download/2k_mars.jpg 
+- Saturn_ring.png - https://commons.wikimedia.org/wiki/File:Solarsystemscope_texture_8k_saturn_ring_alpha.png
+
+Source: https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/
+
+Solar System Scope, CC BY 4.0, via Wikimedia Commons
+
+
+- ** These assets were generated :**
+  `Neptune_ring.png`, 
+- `Uranus_ring.png`.
