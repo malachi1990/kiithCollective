@@ -1,4 +1,4 @@
-# Welcome to openHomeworld
+# Welcome to The Kiith Collective
 
 This is based off the Gardens of Kadesh archive of Homeworld. 
 
