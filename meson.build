@@ -182,6 +182,11 @@ elif compiler == 'clang' or compiler == 'emscripten'
 	]
 endif
 
+# The 1999 code often passes locals around before initializing them. Modern clang
+# treats that as undefined behaviour and may drop nearby checks (e.g. the NULL
+# check in etgParseVariable). Zero-filling locals makes it deterministic.
+c_base_args += meson.get_compiler('c').get_supported_arguments('-ftrivial-auto-var-init=zero')
+
 if host_machine.cpu_family() != 'x86'
 	c_base_args += ['-DGENERIC_ETGCALLFUNCTION']
 endif
