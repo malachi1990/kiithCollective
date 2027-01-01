@@ -1034,7 +1034,7 @@ void spScenarioFileDraw(featom *atom, regionhandle region)
     oldFont = fontMakeCurrent(spListFont);
     availW = (r.x1 - r.x0) - 8;
     label = pathBuf;
-    if (availW > 20 && fontWidth(label) > availW)
+    if (availW > 20 && fontWidth((char *)label) > availW)
     {
         size_t len = strlen(pathBuf);
         size_t off = 0;
